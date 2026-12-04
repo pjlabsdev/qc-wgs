@@ -1,0 +1,10 @@
+[package]
+name = "qc-wgs"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Probenqualität aus WGS-Daten: Lesequalität, Abdeckung, Telomere, Fingerabdruck, Verunreinigung und Herkunft in einem Lauf."
+repository = "https://github.com/pjlabsdev/qc-wgs"
+authors = ["Peter Jungwirth <info@pjlabs.dev>"]
+
+[dependencies]
