@@ -101,25 +101,28 @@ pub fn run(dir: &str, out: &str) -> Res<()> {
             t.add("samtools flagstat", line.trim_end_matches(" ("), n.map_or(f64::NAN, parse), num(&p[key]), 0);
         }
     }
-    let (theirs, ours) = (file("mosdepth.mosdepth.summary.txt")?, file("qc.mosdepth.summary.txt")?);
-    if let (Some(a), Some(b)) = (&theirs, &ours) {
-        let (a, b) = (columns(a), columns(b));
-        let total = |r: &[BTreeMap<&str, &str>], c: &str| r.iter().find(|r| r["chrom"] == "total").map_or(f64::NAN, |r| field(r, c));
-        t.add("mosdepth", "bases", total(&a, "bases"), total(&b, "bases"), 0);
-        t.add("mosdepth", "mean", total(&a, "mean"), total(&b, "mean"), 2);
-        let differ = a.iter().filter(|r| !b.contains(r)).count() + b.iter().filter(|r| !a.contains(r)).count();
-        t.add("mosdepth", "summary lines that differ", 0.0, differ as f64, 0);
-    }
-    if let (Some(a), Some(b)) = (file("mosdepth.mosdepth.global.dist.txt")?, file("qc.mosdepth.global.dist.txt")?) {
-        let (a, b): (std::collections::HashSet<&str>, std::collections::HashSet<&str>) = (a.lines().collect(), b.lines().collect());
-        t.add("mosdepth", "distribution lines that differ", 0.0, a.symmetric_difference(&b).count() as f64, 0);
-    }
-    let (a, b) = (dir.join("mosdepth.per-base.bed.gz"), dir.join("qc.per-base.bed.gz"));
-    if a.exists() && b.exists() {
-        let (total, different, largest) = per_base(&a, &b)?;
-        t.add("mosdepth", "positions compared", total as f64, total as f64, 0);
-        t.add("mosdepth", "positions with another depth", 0.0, different as f64, 0);
-        t.add("mosdepth", "largest difference in depth", 0.0, largest as f64, 0);
+    // the same again with QC_WGS_OVERLAP=proper, where only the pairs flagged as proper count once
+    for (tool, own) in [("mosdepth", "qc"), ("mosdepth, QC_WGS_OVERLAP=proper", "proper")] {
+        let (theirs, ours) = (file("mosdepth.mosdepth.summary.txt")?, file(&format!("{own}.mosdepth.summary.txt"))?);
+        if let (Some(a), Some(b)) = (&theirs, &ours) {
+            let (a, b) = (columns(a), columns(b));
+            let total = |r: &[BTreeMap<&str, &str>], c: &str| r.iter().find(|r| r["chrom"] == "total").map_or(f64::NAN, |r| field(r, c));
+            t.add(tool, "bases", total(&a, "bases"), total(&b, "bases"), 0);
+            t.add(tool, "mean", total(&a, "mean"), total(&b, "mean"), 2);
+            let differ = a.iter().filter(|r| !b.contains(r)).count() + b.iter().filter(|r| !a.contains(r)).count();
+            t.add(tool, "summary lines that differ", 0.0, differ as f64, 0);
+        }
+        if let (Some(a), Some(b)) = (file("mosdepth.mosdepth.global.dist.txt")?, file(&format!("{own}.mosdepth.global.dist.txt"))?) {
+            let (a, b): (std::collections::HashSet<&str>, std::collections::HashSet<&str>) = (a.lines().collect(), b.lines().collect());
+            t.add(tool, "distribution lines that differ", 0.0, a.symmetric_difference(&b).count() as f64, 0);
+        }
+        let (a, b) = (dir.join("mosdepth.per-base.bed.gz"), dir.join(format!("{own}.per-base.bed.gz")));
+        if a.exists() && b.exists() {
+            let (total, different, largest) = per_base(&a, &b)?;
+            t.add(tool, "positions compared", total as f64, total as f64, 0);
+            t.add(tool, "positions with another depth", 0.0, different as f64, 0);
+            t.add(tool, "largest difference in depth", 0.0, largest as f64, 0);
+        }
     }
     if let Some(s) = file("vb2.selfSM")? {
         let r = columns(&s);

@@ -47,6 +47,7 @@ SITES=$OUT/sites.vcf
 } > "$SITES"
 
 measure genome qc-wgs "$THREADS" "$OUT/qc.json" "$QC" qc --bam "$BAM" --out "$OUT/qc" --threads "$THREADS" --mosdepth --per-base
+QC_WGS_OVERLAP=proper QC_WGS_READ_QUALITY=0 QC_WGS_FINGERPRINT=0 measure genome qc-wgs-coverage "$THREADS" "$OUT/proper.json" "$QC" qc --bam "$BAM" --out "$OUT/proper" --threads "$THREADS" --mosdepth --per-base
 measure genome mosdepth "$THREADS" "$OUT/mosdepth.per-base.bed.gz" "$MOSDEPTH" -t "$THREADS" "$OUT/mosdepth" "$BAM"
 measure genome verifybamid2 "$THREADS" "$OUT/vb2.selfSM" "$VERIFYBAMID" --SVDPrefix "${VB_PANEL:-}" --Reference "$REF" --BamFile "$BAM" --Output "$OUT/vb2" --NumThread "$THREADS"
 measure genome somalier 1 "$OUT/log/genome-somalier.txt.out" "$SOMALIER" extract -d "$OUT/somalier" --sites "$SITES" -f "$REF" "$BAM"

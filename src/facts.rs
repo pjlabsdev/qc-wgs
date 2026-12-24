@@ -502,8 +502,8 @@ pub fn fragments_json(qc: &BamQc, d: &crate::depth::Depth) -> Value {
         if q.autosome {
             bases += c.bases;
             length += c.length;
-            for (a, b) in hist.iter_mut().zip(&c.hist) {
-                *a += b;
+            for (d, n) in c.hist.iter().enumerate() {
+                hist[d.min(crate::qc::MAX_DEPTH)] += n;
             }
         }
     }
