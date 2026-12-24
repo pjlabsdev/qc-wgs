@@ -1,10 +1,34 @@
 [package]
 name = "qc-wgs"
-version = "0.1.0"
-edition = "2021"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.88"
 license = "MIT"
-description = "Probenqualität aus WGS-Daten: Lesequalität, Abdeckung, Telomere, Fingerabdruck, Verunreinigung und Herkunft in einem Lauf."
+description = "Sample quality from whole-genome sequencing in one pass: read quality, coverage, telomeres, fingerprint, relatedness, contamination and ancestry"
 repository = "https://github.com/pjlabsdev/qc-wgs"
 authors = ["Peter Jungwirth <info@pjlabs.dev>"]
 
+[lib]
+name = "qc_wgs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "qc-wgs"
+path = "src/main.rs"
+required-features = ["program"]
+
+[features]
+default = ["program"]
+# files, report and command line; without it the crate only counts raw BAM records and FASTQ reads
+# and has no dependencies (Genome 4 uses it that way inside fq2bam)
+program = ["dep:gc-io", "dep:flate2", "dep:serde_json"]
+
 [dependencies]
+# BGZF, BAM, BAI and CRAM (pure Rust, no htslib)
+gc-io = { optional = true, git = "https://github.com/pjlabsdev/gc-io", rev = "98aa49532e95bd1c9cff7c6a7a3fef43b7a6b2b1" }
+flate2 = { version = "1.1.5", optional = true, default-features = false, features = ["zlib-rs"] }
+serde_json = { version = "1.0.140", optional = true }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

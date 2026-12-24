@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "qc-wgs"
-abstract: "Probenqualität aus WGS-Daten: Lesequalität, Abdeckung, Telomere, Fingerabdruck, Verunreinigung und Herkunft in einem Lauf."
-version: 0.1.0
+abstract: "Quality of a sample from whole-genome sequencing in one pass: coverage, mapped reads, duplicates, sex, foreign DNA, ancestry, read quality, telomere length and relatedness."
+version: 0.2.0
 license: MIT
 repository-code: "https://github.com/pjlabsdev/qc-wgs"
 authors:

@@ -1,10 +1,14 @@
 {
   "title": "qc-wgs",
-  "description": "Probenqualität aus WGS-Daten: Lesequalität, Abdeckung, Telomere, Fingerabdruck, Verunreinigung und Herkunft in einem Lauf.",
-  "version": "0.1.0",
+  "description": "Quality of a sample from whole-genome sequencing in one pass: coverage, mapped reads, duplicates, sex, foreign DNA, ancestry, read quality, telomere length and relatedness.",
+  "version": "0.2.0",
   "license": "MIT",
   "upload_type": "software",
   "creators": [
-    {"name": "Jungwirth, Peter", "affiliation": "PJ Labs", "orcid": "0009-0001-3351-1179"}
+    {
+      "name": "Jungwirth, Peter",
+      "affiliation": "PJ Labs",
+      "orcid": "0009-0001-3351-1179"
+    }
   ]
 }
