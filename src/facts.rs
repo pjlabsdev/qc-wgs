@@ -514,6 +514,7 @@ pub fn fragments_json(qc: &BamQc, d: &crate::depth::Depth) -> Value {
         "median": s.median,
         "anteil_ab": { "1": at_least(1), "10": at_least(10), "20": at_least(20), "30": at_least(30) },
         "ueberlappende_basen": d.overlap_bases,
+        "davon_nicht_richtiges_paar": d.overlap_not_proper,
     })
 }
 

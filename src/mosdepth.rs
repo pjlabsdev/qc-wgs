@@ -141,15 +141,52 @@ pub fn write(prefix: &str, names: &[String], d: &Depth, threads: usize) -> io::R
     }
     if d.plan.per_base {
         let mut z = bed(prefix, "per-base.bed.gz", threads)?;
-        for (n, runs) in names.iter().zip(&d.runs) {
-            for (a, b, v) in runs {
-                writeln!(z, "{n}\t{a}\t{b}\t{v}")?;
+        // lines are made side by side and written in order: with `writeln!` one after the other
+        // this file took 38 s for a genome of 30x
+        let parts: Vec<(&str, &[(u32, u32, u32)])> =
+            names.iter().zip(&d.runs).flat_map(|(n, r)| r.chunks(1 << 15).map(move |c| (n.as_str(), c))).collect();
+        let mut texts: Vec<Vec<u8>> = vec![Vec::new(); 4 * threads.max(1)];
+        for group in parts.chunks(texts.len()) {
+            std::thread::scope(|s| {
+                for (texts, group) in texts.chunks_mut(4).zip(group.chunks(4)) {
+                    s.spawn(move || texts.iter_mut().zip(group).for_each(|(t, (name, runs))| lines(t, name, runs)));
+                }
+            });
+            for t in &texts[..group.len()] {
+                z.write_all(t)?;
             }
         }
         close(z)?;
         made.push("per-base.bed.gz".into());
     }
     Ok(made)
+}
+
+/// `name start end depth` for each run.
+fn lines(out: &mut Vec<u8>, name: &str, runs: &[(u32, u32, u32)]) {
+    out.clear();
+    for &(a, b, v) in runs {
+        out.extend_from_slice(name.as_bytes());
+        for x in [a, b, v] {
+            out.push(b'\t');
+            number(out, x);
+        }
+        out.push(b'\n');
+    }
+}
+
+fn number(out: &mut Vec<u8>, mut x: u32) {
+    let mut digits = [0u8; 10];
+    let mut at = digits.len();
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (x % 10) as u8;
+        x /= 10;
+        if x == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(&digits[at..]);
 }
 
 type Bed = BufWriter<gc_io::bgzf::MtWriter<std::fs::File>>;
@@ -166,6 +203,13 @@ fn close(z: Bed) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lines_as_text() {
+        let mut o = Vec::new();
+        super::lines(&mut o, "chr1", &[(0, 9, 0), (9, 10, 10), (10, u32::MAX, 1203)]);
+        assert_eq!(String::from_utf8(o).unwrap(), "chr1\t0\t9\t0\nchr1\t9\t10\t10\nchr1\t10\t4294967295\t1203\n");
+    }
+
     #[test]
     fn distribution_counts_down() {
         let mut o = Vec::new();

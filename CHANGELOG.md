@@ -7,7 +7,8 @@
   Writes PREFIX.json (genome.bamqc.v1), PREFIX.report.json (genome.report.v1), PREFIX.html and the
   run log (genome.log.v1). A BAM with an index is read in parts side by side (`QC_WGS_PARTS=0`:
   from start to end); the result is the same for every number of threads.
-- Coverage files of mosdepth: `--mosdepth`, `--by`, `--thresholds`, `--per-base`.
+- Coverage files of mosdepth: `--mosdepth`, `--by`, `--thresholds`, `--per-base`. The result names
+  the bases on which the count differs from mosdepth by design (pairs not flagged as proper).
 - `qc-wgs report`: report and page again from a result, also from `genome fq2bam`.
 - `qc-wgs relate`: relatedness of samples from their fingerprints, also between GRCh38 and GRCh37.
 - `qc-wgs mcp`, `diag` and `update`, stable error codes, manual.

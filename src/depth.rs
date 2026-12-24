@@ -13,6 +13,7 @@ use std::collections::HashMap;
 const UNMAPPED: u16 = 0x4;
 const EXCLUDE: u16 = 0x4 | 0x100 | 0x200 | 0x400;
 const PAIRED: u16 = 0x1;
+const PROPER: u16 = 0x2;
 const MATE_UNMAPPED: u16 = 0x8;
 const SUPPLEMENTARY: u16 = 0x800;
 
@@ -106,6 +107,8 @@ pub struct Depth {
     purge_at: usize,
     /// bases taken off because both reads of a pair cover them
     pub overlap_bases: u64,
+    /// of these, in pairs that are not flagged as proper: mosdepth counts them twice
+    pub overlap_not_proper: u64,
     /// index of the first region that may still be open on the current contig
     open: usize,
     blocks: Vec<(u32, u32)>,
@@ -147,6 +150,7 @@ impl Depth {
             waiting: HashMap::default(),
             purge_at: 1 << 16,
             overlap_bases: 0,
+            overlap_not_proper: 0,
             open: 0,
             blocks: Vec::new(),
         }
@@ -238,6 +242,7 @@ impl Depth {
                     }
                     for (a, b) in cut {
                         self.overlap_bases += (b - a) as u64;
+                        self.overlap_not_proper += if flag & PROPER == 0 { (b - a) as u64 } else { 0 };
                         self.add(a, b, -1, length);
                     }
                 } else if mate_pos == p {
@@ -389,6 +394,7 @@ impl Depth {
             }
         }
         self.overlap_bases += o.overlap_bases;
+        self.overlap_not_proper += o.overlap_not_proper;
     }
 }
 
