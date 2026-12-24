@@ -65,3 +65,18 @@ samples.
 The columns `..._one_ancestry` give the estimate with the ancestry of the sample for both persons.
 The limit from which the estimate with two ancestries is used was set on the pair HG00096 and
 HG00097; the four people are therefore not unseen data for it.
+
+
+## The tools that qc-wgs replaces
+
+`tools/compare_originals.sh` runs qc-wgs, mosdepth, VerifyBamID2, Somalier, TelSeq, FastQC and
+samtools flagstat on the same BAM, one after the other, and measures time, CPU time and memory
+(macOS and Linux). FastQC uses one thread for a file and gets one contig. Then the results are
+put side by side.
+
+```
+tools/compare_originals.sh SAMPLE.bam GRCh38.fa OUT_FOLDER
+```
+
+It writes `OUT_FOLDER/originals.tsv`, the same for the contig in `OUT_FOLDER/part`, and
+`OUT_FOLDER/times.tsv`. Somalier gets the sites of qc-wgs, so the genotypes can be compared.

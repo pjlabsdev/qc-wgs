@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod originals;
+
 type Res<T> = Result<T, String>;
 
 fn read(p: &std::path::Path) -> Res<String> {
@@ -377,8 +379,9 @@ fn main() {
     let r = match a[..] {
         ["thousand-genomes", dir, ped, out] => thousand_genomes(dir, ped, out),
         ["coverage", bam, per_base, out] => coverage(bam, per_base, out),
+        ["originals", dir, out] => originals::run(dir, out),
         ["mixtures", out, ref bams @ ..] if bams.len() > 1 => mixtures(bams, out),
-        _ => Err("usage:\n  qc-wgs-validate thousand-genomes GENOTYPE_FOLDER PEDIGREE.txt OUT_FOLDER\n  qc-wgs-validate mixtures OUT_FOLDER A.bam B.bam [C.bam ...]\n  qc-wgs-validate coverage FILE.bam FILE.per-base.bed.gz OUT_FOLDER".into()),
+        _ => Err("usage:\n  qc-wgs-validate thousand-genomes GENOTYPE_FOLDER PEDIGREE.txt OUT_FOLDER\n  qc-wgs-validate mixtures OUT_FOLDER A.bam B.bam [C.bam ...]\n  qc-wgs-validate coverage FILE.bam FILE.per-base.bed.gz OUT_FOLDER\n  qc-wgs-validate originals FOLDER_WITH_BOTH_RESULTS OUT_FOLDER".into()),
     };
     if let Err(e) = r {
         eprintln!("{e}");
