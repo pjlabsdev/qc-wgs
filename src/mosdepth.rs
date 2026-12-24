@@ -3,7 +3,7 @@
 //! `.mosdepth.region.dist.txt`, `.regions.bed.gz`, `.thresholds.bed.gz`, with `--per-base`
 //! `.per-base.bed.gz`. Contigs without any record are left out, as mosdepth does.
 
-use crate::depth::Depth;
+use crate::depth::{Depth, Run};
 use std::io::{self, BufWriter, Write};
 
 /// One contig of a `.dist.txt`: share of positions with at least each depth, from the largest down.
@@ -143,7 +143,7 @@ pub fn write(prefix: &str, names: &[String], d: &Depth, threads: usize) -> io::R
         let mut z = bed(prefix, "per-base.bed.gz", threads)?;
         // lines are made side by side and written in order: with `writeln!` one after the other
         // this file took 38 s for a genome of 30x
-        let parts: Vec<(&str, &[(u32, u32, u32)])> =
+        let parts: Vec<(&str, &[Run])> =
             names.iter().zip(&d.runs).flat_map(|(n, r)| r.chunks(1 << 15).map(move |c| (n.as_str(), c))).collect();
         let mut texts: Vec<Vec<u8>> = vec![Vec::new(); 4 * threads.max(1)];
         for group in parts.chunks(texts.len()) {
@@ -163,7 +163,7 @@ pub fn write(prefix: &str, names: &[String], d: &Depth, threads: usize) -> io::R
 }
 
 /// `name start end depth` for each run.
-fn lines(out: &mut Vec<u8>, name: &str, runs: &[(u32, u32, u32)]) {
+fn lines(out: &mut Vec<u8>, name: &str, runs: &[Run]) {
     out.clear();
     for &(a, b, v) in runs {
         out.extend_from_slice(name.as_bytes());

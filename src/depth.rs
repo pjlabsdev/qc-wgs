@@ -63,8 +63,10 @@ pub struct ContigDepth {
     pub seen: bool,
 }
 
-/// Runs of equal depth on one contig: (start, end, depth).
-pub type Runs = Vec<(u32, u32, u32)>;
+/// Run of equal depth: (start, end, depth).
+pub type Run = (u32, u32, u32);
+/// All runs of one contig.
+pub type Runs = Vec<Run>;
 
 type Blocks = [(u32, u32); 4];
 
