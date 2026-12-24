@@ -585,7 +585,7 @@ impl ReadQc {
     pub fn telomere_kb(&self, k: usize) -> Option<f64> {
         let tel: u64 = self.mates.iter().map(|m| m.telomeric(k)).sum();
         let gc: u64 = self.mates.iter().map(|m| m.gc_48_52).sum();
-        (gc > 0).then(|| tel as f64 / gc as f64 * TEL_GENOME_GC_BASES / TEL_ENDS / 1000.0)
+        (gc > 0).then_some(tel as f64 / gc as f64 * TEL_GENOME_GC_BASES / TEL_ENDS / 1000.0)
     }
 }
 
