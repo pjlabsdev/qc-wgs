@@ -144,7 +144,7 @@ pub fn write(prefix: &str, names: &[String], d: &Depth, threads: usize) -> io::R
         // lines are made side by side and written in order: with `writeln!` one after the other
         // this file took 38 s for a genome of 30x
         let parts: Vec<(&str, &[Run])> =
-            names.iter().zip(&d.runs).flat_map(|(n, r)| r.chunks(1 << 15).map(move |c| (n.as_str(), c))).collect();
+            names.iter().zip(&d.contigs).zip(&d.runs).filter(|((_, c), _)| c.seen).flat_map(|((n, _), r)| r.chunks(1 << 15).map(move |c| (n.as_str(), c))).collect();
         let mut texts: Vec<Vec<u8>> = vec![Vec::new(); 4 * threads.max(1)];
         for group in parts.chunks(texts.len()) {
             std::thread::scope(|s| {

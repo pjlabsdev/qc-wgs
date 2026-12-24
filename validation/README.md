@@ -71,12 +71,13 @@ HG00097; the four people are therefore not unseen data for it.
 
 `tools/compare_originals.sh` runs qc-wgs, mosdepth, VerifyBamID2, Somalier, TelSeq, FastQC and
 samtools flagstat on the same BAM, one after the other, and measures time, CPU time and memory
-(macOS and Linux). FastQC uses one thread for a file and gets one contig. Then the results are
+(macOS and Linux). FastQC uses one thread for a file and gets one contig without
+supplementary alignments, TelSeq gets one pair of twenty (it needs hours for a genome). Then the results are
 put side by side.
 
 ```
 tools/compare_originals.sh SAMPLE.bam GRCh38.fa OUT_FOLDER
 ```
 
-It writes `OUT_FOLDER/originals.tsv`, the same for the contig in `OUT_FOLDER/part`, and
-`OUT_FOLDER/times.tsv`. Somalier gets the sites of qc-wgs, so the genotypes can be compared.
+It writes `OUT_FOLDER/originals.tsv`, the same in `OUT_FOLDER/part` (FastQC) and
+`OUT_FOLDER/sample` (TelSeq), and `OUT_FOLDER/times.tsv`. Somalier gets the sites of qc-wgs, so the genotypes can be compared.
