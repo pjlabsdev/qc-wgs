@@ -13,6 +13,22 @@ or needed.
 | fingerprint, relatedness | Somalier | alleles at 12,721 common SNVs of gnomAD v4.1 |
 | foreign DNA | VerifyBamID | see below |
 
+## Repeated reads and tiles
+
+FastQC follows the first 100,000 different sequences of a file. In a sorted BAM these all come
+from one place. qc-wgs spreads its sample over the whole file: a hash of the sequence decides which
+sequences are followed (up to 100,000 per read of a pair, with all their occurrences), and a hash
+of the read name which reads are searched for frequent sequences (up to 200,000). The result does
+not depend on the order of the reads. Sequences are compared by their first 50 bases, reads with N
+there are left out. A sequence is called frequent from 0.1 % of the reads on. Files with fewer
+different sequences are counted completely (`vollstaendig_gezaehlt`).
+
+The quality per tile uses one read in 16 and compares each tile with all tiles in steps of 5
+cycles. Lane and tile come from Illumina read names; for other names there is no such figure.
+
+The ratings (`bewertung`) use the limits of FastQC 0.12. They are made for any kind of library, so a
+warning on read lengths or GC content is common for whole genomes.
+
 ## Fingerprint
 
 At each site the bases of both alleles are counted from reads that are placed, not duplicates, not

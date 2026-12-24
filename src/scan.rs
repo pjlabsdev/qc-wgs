@@ -235,7 +235,7 @@ enum PartError {
     Failure(Failure),
 }
 
-fn count_part(path: &Path, part: &Part, setup: &Setup, progress: &Arc<Progress>) -> Result<(BamQc, Depth), PartError> {
+fn count_part(path: &Path, part: &Part, setup: &Setup, reads: &mut ReadCounter, progress: &Arc<Progress>) -> Result<(BamQc, Depth), PartError> {
     let fail = |e: std::io::Error| PartError::Failure(damaged(path, e));
     let file = Counting { inner: File::open(path).map_err(fail)?, progress: progress.clone() };
     let mut r = bgzf::Reader::new(BufReader::with_capacity(1 << 20, file));
@@ -244,7 +244,6 @@ fn count_part(path: &Path, part: &Part, setup: &Setup, progress: &Arc<Progress>)
     let mut depth = setup.depth();
     qc.start_at(part.from);
     depth.start_at(part.from);
-    let mut reads = setup.read_quality.then(ReadCounter::default);
     qc.fingerprint = setup.fingerprint.clone().map(Box::new);
     let mut rec = Vec::with_capacity(1024);
     loop {
@@ -267,11 +266,10 @@ fn count_part(path: &Path, part: &Part, setup: &Setup, progress: &Arc<Progress>)
         }
         qc.push(&rec).map_err(|e| PartError::Failure(unsorted(path, &e)))?;
         depth.push(&rec);
-        if let Some(r) = reads.as_mut() {
-            r.add_record(&rec);
+        if setup.read_quality {
+            reads.add_record(&rec);
         }
     }
-    qc.reads = reads.map(|r| Box::new(r.finish()));
     qc.finish_at(part.to);
     depth.finish_at(part.to);
     Ok((qc, depth))
@@ -374,16 +372,24 @@ fn in_parts(path: &Path, parts: &[Part], setup: &Setup, threads: usize, progress
     order.sort_by_key(|&i| std::cmp::Reverse(parts[i].stop.map_or(end, |s| s >> 16).saturating_sub(parts[i].start >> 16)));
     let next = AtomicUsize::new(0);
     let total: Mutex<Option<(BamQc, Depth)>> = Mutex::new(None);
+    let read_total: Mutex<Option<ReadQc>> = Mutex::new(None);
     let failed: Mutex<Option<PartError>> = Mutex::new(None);
     std::thread::scope(|s| {
         for _ in 0..threads.min(parts.len()) {
             s.spawn(|| {
+                // one for all parts of the thread: its tables are large
+                let mut reads = ReadCounter::default();
                 loop {
                     let k = next.fetch_add(1, Ordering::Relaxed);
                     if k >= order.len() || failed.lock().unwrap().is_some() {
+                        let (r, mut all) = (reads.finish(), read_total.lock().unwrap());
+                        match all.as_mut() {
+                            Some(t) => t.merge(&r),
+                            None => *all = Some(r),
+                        }
                         return;
                     }
-                    match count_part(path, &parts[order[k]], setup, progress) {
+                    match count_part(path, &parts[order[k]], setup, &mut reads, progress) {
                         Ok((q, d)) => {
                             let mut t = total.lock().unwrap();
                             match t.as_mut() {
@@ -406,7 +412,9 @@ fn in_parts(path: &Path, parts: &[Part], setup: &Setup, threads: usize, progress
     if let Some(e) = failed.into_inner().unwrap() {
         return Err(e);
     }
-    total.into_inner().unwrap().ok_or(PartError::Index("no part".into()))
+    let (mut qc, depth) = total.into_inner().unwrap().ok_or(PartError::Index("no part".into()))?;
+    qc.reads = read_total.into_inner().unwrap().filter(|_| setup.read_quality).map(Box::new);
+    Ok((qc, depth))
 }
 
 /// Records of a batch (each with its length field).
@@ -535,7 +543,15 @@ fn open_fastq(path: &Path, threads: usize, progress: &Arc<Progress>) -> Result<B
 struct FastqBatch {
     seq: Vec<u8>,
     qual: Vec<u8>,
-    ends: Vec<usize>,
+    names: Vec<u8>,
+    /// ends in `seq` (and `qual`) and in `names`
+    ends: Vec<(usize, usize)>,
+}
+
+/// The name as it stands in a BAM: up to the first blank and without /1 or /2.
+fn read_name(line: &[u8]) -> &[u8] {
+    let name = line.split(|b| b.is_ascii_whitespace()).next().unwrap_or(&[]);
+    name.strip_suffix(b"/1").or(name.strip_suffix(b"/2")).unwrap_or(name)
 }
 
 fn fastq_batch(r: &mut dyn BufRead, line: &mut Vec<u8>, seen: &mut u64, path: &Path) -> Result<Option<FastqBatch>, Failure> {
@@ -560,6 +576,7 @@ fn fastq_batch(r: &mut dyn BufRead, line: &mut Vec<u8>, seen: &mut u64, path: &P
             }
             return Err(wrong(n, "the name line does not start with @"));
         }
+        b.names.extend_from_slice(read_name(&line[1..]));
         if !read(r, line)? {
             return Err(wrong(n, "the file ends in the middle of a read"));
         }
@@ -574,7 +591,7 @@ fn fastq_batch(r: &mut dyn BufRead, line: &mut Vec<u8>, seen: &mut u64, path: &P
         if b.qual.len() != b.seq.len() {
             return Err(wrong(n, "sequence and quality differ in length"));
         }
-        b.ends.push(b.seq.len());
+        b.ends.push((b.seq.len(), b.names.len()));
         *seen = n;
     }
     Ok((!b.ends.is_empty()).then_some(b))
@@ -610,13 +627,13 @@ pub fn fastq(paths: &[PathBuf], opt: &Options, progress: &Arc<Progress>) -> Resu
             .map(|_| {
                 let rx = rx.clone();
                 s.spawn(move || {
-                    let mut q = ReadQc::default();
+                    let mut q = ReadCounter::default();
                     loop {
                         let b = rx.lock().unwrap().recv();
-                        let Ok((mate, b)) = b else { return q };
-                        let mut from = 0;
+                        let Ok((mate, b)) = b else { return q.finish() };
+                        let mut from = (0, 0);
                         for &end in &b.ends {
-                            q.add(mate, &b.seq[from..end], &b.qual[from..end]);
+                            q.add_named(mate, &b.names[from.1..end.1], &b.seq[from.0..end.0], &b.qual[from.0..end.0]);
                             from = end;
                         }
                     }

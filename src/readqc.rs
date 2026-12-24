@@ -61,6 +61,8 @@ pub struct MateQc {
     pub telomere: Vec<u64>,
     /// Reads mit GC-Anteil von 48 bis 52 % einschließlich (Bezug der TelSeq-Schätzung).
     pub gc_48_52: u64,
+    /// Wiederholte Reads und Qualität je Kachel; nur aus Reads mit Namen.
+    pub repeats: crate::repeats::Repeats,
 }
 
 impl Default for MateQc {
@@ -76,6 +78,7 @@ impl Default for MateQc {
             adapter: vec![0; ADAPTERS.len() * MAX_CYCLE],
             telomere: vec![0; MAX_TEL + 1],
             gc_48_52: 0,
+            repeats: Default::default(),
         }
     }
 }
@@ -203,22 +206,43 @@ impl ReadCounter {
         }
         let packed = &rec[seq_at..qual_at];
         let qual = &rec[qual_at..qual_at + n];
+        let name = rec.get(32..31 + rec[8] as usize).unwrap_or(&[]);
         let reverse = flag & 0x10 != 0;
         let mate = (flag & 0x1 != 0 && flag & 0x80 != 0) as usize;
         self.codes.resize(2 * packed.len(), 0);
         let pairs = &PAIRS[reverse as usize];
-        let codes = if reverse {
+        if reverse {
             for (o, p) in self.codes.as_chunks_mut::<2>().0.iter_mut().zip(packed.iter().rev()) {
                 *o = pairs[*p as usize];
             }
-            // bei ungerader Länge ist das letzte Halbbyte leer; es steht jetzt vorn
-            &self.codes[n % 2..]
         } else {
             for (o, p) in self.codes.as_chunks_mut::<2>().0.iter_mut().zip(packed) {
                 *o = pairs[*p as usize];
             }
-            &self.codes[..n]
-        };
+        }
+        // bei ungerader Länge ist das letzte Halbbyte leer; auf dem Gegenstrang steht es vorn
+        let from = if reverse { n % 2 } else { 0 };
+        let qual = if qual[0] == 0xff { &[] } else { qual };
+        self.count(mate, name, from..from + n, qual, 0, reverse);
+    }
+
+    /// Wie [`ReadQc::add_named`]: Basen als Buchstaben, Qualität mit 33 als Null.
+    pub fn add_named(&mut self, mate: usize, name: &[u8], seq: &[u8], qual: &[u8]) {
+        let n = seq.len();
+        if n == 0 || n > MAX_CYCLE || !(qual.is_empty() || qual.len() == n) {
+            return self.qc.add_named(mate, name, seq, qual);
+        }
+        self.codes.resize(n, 0);
+        for (o, b) in self.codes.iter_mut().zip(seq) {
+            *o = CODE[*b as usize];
+        }
+        self.count(mate.min(1), name, 0..n, qual, 33, false);
+    }
+
+    /// Zählt den Read, dessen Codes in `self.codes[at]` stehen.
+    fn count(&mut self, mate: usize, name: &[u8], at: std::ops::Range<usize>, qual: &[u8], zero: u8, reverse: bool) {
+        let codes = &self.codes[at];
+        let n = codes.len();
         if self.small[mate].reads == u8::MAX {
             Self::flush(&mut self.small[mate], &mut self.qc.mates[mate]);
         }
@@ -249,13 +273,13 @@ impl ReadCounter {
             m.gc_48_52 += 1;
         }
 
-        if qual[0] != 0xff {
+        if !qual.is_empty() {
             if small.qual.len() < n {
                 small.qual.resize(n, [0; MAX_QUAL + 1]);
             }
             let mut sum = 0usize;
             let mut one = |row: &mut [u8; MAX_QUAL + 1], q: u8| {
-                let q = (q as usize).min(MAX_QUAL);
+                let q = (q.saturating_sub(zero) as usize).min(MAX_QUAL);
                 sum += q;
                 row[q] += 1;
             };
@@ -302,6 +326,12 @@ impl ReadCounter {
             m.motifs(codes.iter().copied());
         } else {
             m.telomere[0] += 1;
+        }
+        let q = |q: &u8| q.saturating_sub(zero).min(MAX_QUAL as u8);
+        if reverse {
+            m.repeats.add(name, codes, qual.iter().rev().map(q));
+        } else {
+            m.repeats.add(name, codes, qual.iter().map(q));
         }
     }
 
@@ -418,6 +448,7 @@ impl MateQc {
         self.bases += o.bases;
         self.cycles = self.cycles.max(o.cycles);
         self.gc_48_52 += o.gc_48_52;
+        self.repeats.merge(&o.repeats);
         for (len, counts) in &o.gc_by_len {
             let mine = self
                 .gc_by_len
@@ -526,7 +557,19 @@ impl ReadQc {
             qual.reverse();
         }
         let mate = (flag & 0x1 != 0 && flag & 0x80 != 0) as usize;
+        let name = rec.get(32..31 + rec[8] as usize).unwrap_or(&[]);
+        self.add_named(mate, name, seq, qual);
+    }
+
+    /// Wie [`ReadQc::add`], mit dem Namen des Reads (ohne `/1` und ohne Zusätze): Er bestimmt die
+    /// Kachel und die Stichprobe für wiederholte Reads.
+    pub fn add_named(&mut self, mate: usize, name: &[u8], seq: &[u8], qual: &[u8]) {
         self.add(mate, seq, qual);
+        if !seq.is_empty() {
+            let codes: Vec<u8> = seq.iter().map(|b| CODE[*b as usize]).collect();
+            let q = qual.iter().map(|q| q.saturating_sub(33).min(MAX_QUAL as u8));
+            self.mates[mate.min(1)].repeats.add(name, &codes, q.take(MAX_CYCLE));
+        }
     }
 
     pub fn merge(&mut self, other: &ReadQc) {
@@ -584,11 +627,12 @@ mod tests {
                 seq[rnd(n as u64) as usize] = [15, 0, 5][rnd(3) as usize];
             }
             let flag = [0u16, 16, 65, 81, 129, 145, 1024 + 145, 256, 2048][rnd(9) as usize];
+            let name = format!("A:1:F:{}:{}:5:{i}\0", 1 + i % 2, 1101 + i % 3);
             let mut rec = vec![0u8; 32];
-            rec[8] = 2;
+            rec[8] = name.len() as u8;
             rec[14..16].copy_from_slice(&flag.to_le_bytes());
             rec[16..20].copy_from_slice(&(n as u32).to_le_bytes());
-            rec.extend(b"r\0");
+            rec.extend(name.as_bytes());
             rec.extend(seq.chunks(2).map(|c| c[0] << 4 | c.get(1).unwrap_or(&0)));
             let none = i % 50 == 0;
             rec.extend((0..n).map(|_| if none { 255 } else { rnd(97) as u8 }));
@@ -710,12 +754,13 @@ mod speed {
         };
         let recs: Vec<Vec<u8>> = (0..4000)
             .map(|i| {
+                let name = format!("A00217:77:HFJWFDSXX:{}:{}:{}:{i}\0", 1 + i % 4, 1101 + i % 78, 1000 + i);
                 let mut rec = vec![0u8; 32];
-                rec[8] = 2;
+                rec[8] = name.len() as u8;
                 let flag = [65u16, 81, 129, 145][i % 4];
                 rec[14..16].copy_from_slice(&flag.to_le_bytes());
                 rec[16..20].copy_from_slice(&150u32.to_le_bytes());
-                rec.extend(b"r\0");
+                rec.extend(name.as_bytes());
                 rec.extend((0..75).map(|_| (1u8 << (rnd() % 4)) << 4 | 1 << (rnd() % 4)));
                 rec.extend((0..150).map(|_| 30 + (rnd() % 8) as u8));
                 rec
