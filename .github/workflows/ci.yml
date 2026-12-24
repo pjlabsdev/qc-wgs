@@ -1,7 +1,12 @@
 name: CI
 on:
   push:
+    branches: [main]
   pull_request:
+# a newer state of the same pull request replaces the run of the older one
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     strategy:
@@ -18,3 +23,10 @@ jobs:
       # the library alone, as Genome 4 uses it
       - run: cargo clippy --no-default-features --lib -- -D warnings
       - run: cargo test --release
+      - name: Start files are valid scripts
+        shell: bash
+        run: |
+          bash -n start/qc-wgs-start.command
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -NoProfile -Command '$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("start/qc-wgs-start.ps1", [ref]$null, [ref]$e); if ($e) { $e; exit 1 }'
+          fi

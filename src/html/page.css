@@ -64,3 +64,4 @@ svg .c0{fill:var(--line)}svg .c1{fill:var(--f4)}svg .c2{fill:color-mix(in srgb,v
 .keys{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:11px;color:var(--soft-fg);margin:6px 0 4px}.keys svg{display:inline-block;vertical-align:-2px;margin-right:6px;min-width:0!important}
 td.w{overflow-wrap:anywhere}td.bad{color:var(--warn);font-weight:500}td.good{color:var(--ok)}
 @media (max-width:720px){.keys svg{min-width:0}}
+svg .val{paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}

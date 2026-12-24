@@ -455,6 +455,145 @@ pub fn contamination(
     }
 }
 
+/// Fremde DNA von einer Person anderer Herkunft, siehe [`foreign_mixture`].
+#[derive(Debug, Clone)]
+pub struct Mixture {
+    pub alpha: f64,
+    /// Herkunft der Probe und der fremden Person, je Population der Tabelle.
+    pub own: Vec<f64>,
+    pub foreign: Vec<f64>,
+    pub log_lik: f64,
+}
+
+/// Wie [`contamination`], aber mit eigener Herkunft für beide Personen. Mit nur einer Herkunft
+/// kommt der Anteil zu hoch heraus, wenn die fremde DNA von einer Person anderer Herkunft stammt:
+/// Bei HG00096 (EUR) mit 5 % NA18525 (EAS) wurden es im Mittel 5,8 %, weil Allele, die in Europa
+/// selten sind, unter dem Modell nur mit einem größeren Anteil zu erklären sind. Abwechselnd
+/// werden die Herkünfte (EM über die Genotypen beider Personen) und der Anteil (Goldener Schnitt)
+/// verbessert, bis sich die Likelihood nicht mehr ändert. `start` ist das Ergebnis mit einer
+/// Herkunft `weights`; ohne fremde DNA darin gibt es nichts zu verbessern (`None`).
+pub fn foreign_mixture(
+    fp: &Fingerprint,
+    use_site: impl Fn(usize) -> bool,
+    err: f64,
+    max_depth: u32,
+    weights: &[f64],
+    start: &Contamination,
+) -> Option<Mixture> {
+    let k = weights.len();
+    if k == 0 || start.alpha <= 0.0 {
+        return None;
+    }
+    let sites: Vec<(f64, f64, &[f64])> = fp
+        .counts
+        .iter()
+        .enumerate()
+        .filter(|(i, c)| use_site(*i) && c.depth() > 0 && c.depth() <= max_depth && fp.sites[*i].pop_af.len() == k)
+        .map(|(i, c)| (c.reference as f64, c.alt as f64, &fp.sites[i].pop_af[..]))
+        .collect();
+    let freq = |w: &[f64], f: &[f64]| w.iter().zip(f).map(|(w, f)| w * f).sum::<f64>().clamp(1e-4, 1.0 - 1e-4);
+    let prior = |p: f64| [(1.0 - p) * (1.0 - p), 2.0 * p * (1.0 - p), p * p];
+    // Logarithmen der Wahrscheinlichkeit einer Alt- und einer Ref-Base je Genotyppaar
+    let logs = |alpha: f64| {
+        let mut t = [[(0.0, 0.0); 3]; 3];
+        for (g, row) in t.iter_mut().enumerate() {
+            for (h, x) in row.iter_mut().enumerate() {
+                let frac = (1.0 - alpha) * g as f64 / 2.0 + alpha * h as f64 / 2.0;
+                let pa = frac * (1.0 - err) + (1.0 - frac) * err;
+                *x = (pa.ln(), (1.0 - pa).ln());
+            }
+        }
+        t
+    };
+    let log_lik = |alpha: f64, p: &[([f64; 3], [f64; 3])]| -> f64 {
+        let t = logs(alpha);
+        let mut total = 0.0;
+        for ((r, a, _), (own, foreign)) in sites.iter().zip(p) {
+            let mut site = 0.0;
+            for g in 0..3 {
+                for h in 0..3 {
+                    site += own[g] * foreign[h] * (a * t[g][h].0 + r * t[g][h].1).exp();
+                }
+            }
+            total += site.max(1e-300).ln();
+        }
+        total
+    };
+    let priors = |own: &[f64], foreign: &[f64]| -> Vec<([f64; 3], [f64; 3])> {
+        sites.iter().map(|(_, _, f)| (prior(freq(own, f)), prior(freq(foreign, f)))).collect()
+    };
+    // bester Anteil bei festen Herkünften, nahe einem Startwert
+    let best_share = |alpha: f64, p: &[([f64; 3], [f64; 3])]| -> (f64, f64) {
+        let (mut lo, mut hi) = (alpha / 2.0, (1.5 * alpha).min(0.5));
+        let g = (5f64.sqrt() - 1.0) / 2.0;
+        let (mut x1, mut x2) = (hi - g * (hi - lo), lo + g * (hi - lo));
+        let (mut f1, mut f2) = (log_lik(x1, p), log_lik(x2, p));
+        for _ in 0..16 {
+            if f1 >= f2 {
+                (hi, x2, f2) = (x2, x1, f1);
+                x1 = hi - g * (hi - lo);
+                f1 = log_lik(x1, p);
+            } else {
+                (lo, x1, f1) = (x1, x2, f2);
+                x2 = lo + g * (hi - lo);
+                f2 = log_lik(x2, p);
+            }
+        }
+        if f1 >= f2 { (x1, f1) } else { (x2, f2) }
+    };
+    // Bei kleinem Anteil findet das EM die fremde Herkunft nur sehr langsam. Deshalb beginnt es
+    // bei der besten einzelnen Population oder, wenn keine besser passt, bei der eigenen Herkunft.
+    let mut own = weights.to_vec();
+    let mut foreign = own.clone();
+    let (mut alpha, mut best) = best_share(start.alpha, &priors(&own, &foreign));
+    for one in 0..k {
+        let w: Vec<f64> = (0..k).map(|j| if j == one { 0.96 } else { 0.04 / (k - 1).max(1) as f64 }).collect();
+        let (a, l) = best_share(start.alpha, &priors(&own, &w));
+        if l > best {
+            (alpha, best, foreign) = (a, l, w);
+        }
+    }
+    for _ in 0..20 {
+        let t = logs(alpha);
+        for _ in 0..5 {
+            let (mut next_own, mut next_foreign) = (vec![0.0; k], vec![0.0; k]);
+            for (r, a, f) in &sites {
+                let (p, q) = (freq(&own, f), freq(&foreign, f));
+                let (pg, ph) = (prior(p), prior(q));
+                let (mut sum, mut alt_own, mut alt_foreign) = (0.0, 0.0, 0.0);
+                for g in 0..3 {
+                    for h in 0..3 {
+                        let x = pg[g] * ph[h] * (a * t[g][h].0 + r * t[g][h].1).exp();
+                        sum += x;
+                        alt_own += x * g as f64;
+                        alt_foreign += x * h as f64;
+                    }
+                }
+                if sum <= 0.0 {
+                    continue;
+                }
+                let (e, d) = (alt_own / sum, alt_foreign / sum);
+                for j in 0..k {
+                    next_own[j] += own[j] * (e * f[j] / p + (2.0 - e) * (1.0 - f[j]) / (1.0 - p));
+                    next_foreign[j] += foreign[j] * (d * f[j] / q + (2.0 - d) * (1.0 - f[j]) / (1.0 - q));
+                }
+            }
+            for (w, n) in [(&mut own, next_own), (&mut foreign, next_foreign)] {
+                let sum: f64 = n.iter().sum();
+                w.iter_mut().zip(n).for_each(|(w, n)| *w = n / sum);
+            }
+        }
+        let (a, now) = best_share(alpha, &priors(&own, &foreign));
+        alpha = a;
+        if now - best < 0.05 {
+            best = best.max(now);
+            break;
+        }
+        best = now;
+    }
+    Some(Mixture { alpha, own, foreign, log_lik: best })
+}
+
 /// Anteile der Herkunft aus den Populationen der Tabelle, wie eine überwachte
 /// ADMIXTURE-Schätzung mit festen Allelfrequenzen: Jede Allelkopie der sicheren Genotypen
 /// stammt mit Gewicht w_k aus Population k; EM über die Gewichte. Ergebnis summiert zu 1.
@@ -507,12 +646,12 @@ pub fn ancestry(fp: &Fingerprint, min_depth: u32, rounds: usize) -> Vec<f64> {
     w
 }
 
-/// Chromosom 1 bis 22 (mit oder ohne `chr`).
 /// Which entries of the built-in table (and of `genotype_string`) lie on an autosome.
 pub fn panel_autosomal() -> Vec<bool> {
     Fingerprint::parse(PANEL).expect("mitgelieferte Tabelle ist gültig").0.iter().map(|s| is_autosome(&s.contig)).collect()
 }
 
+/// Chromosom 1 bis 22 (mit oder ohne `chr`).
 pub fn is_autosome(name: &str) -> bool {
     let n = name.strip_prefix("chr").unwrap_or(name);
     matches!(n.parse::<u32>(), Ok(1..=22)) && !n.starts_with('0')
@@ -635,6 +774,50 @@ mod tests {
                 "alpha {alpha}: {}",
                 est.alpha
             );
+        }
+    }
+
+    /// Fremde DNA aus einer anderen Population: Mit einer Herkunft kommt zu viel heraus, mit zweien
+    /// der gezogene Anteil, und die Herkunft der fremden Person wird erkannt.
+    #[test]
+    fn foreign_dna_from_another_population() {
+        let mut x = 5u64;
+        let mut rnd = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for alpha in [0.0, 0.05] {
+            let mut text = String::from("#contig\tpos\tref\talt\taf\ta\tb\n");
+            let mut counts = Vec::new();
+            for i in 0..8000 {
+                let (p, q) = (0.02 + 0.96 * rnd(), 0.02 + 0.96 * rnd());
+                text.push_str(&format!("chr1\t{}\tA\tG\t{}\t{p}\t{q}\n", i + 1, (p + q) / 2.0));
+                let mut person = |p: f64| (rnd() < p) as u32 + (rnd() < p) as u32;
+                let (own, foreign) = (person(p), person(q));
+                let mut c = Counts::default();
+                for _ in 0..30 {
+                    let g = if rnd() < alpha { foreign } else { own };
+                    let alt = (rnd() < g as f64 / 2.0) != (rnd() < 0.002);
+                    if alt { c.alt += 1 } else { c.reference += 1 }
+                }
+                counts.push(c);
+            }
+            let (sites, pops) = Fingerprint::parse(&text).unwrap();
+            let mut f = Fingerprint::new(sites, pops, &["1".to_string()]);
+            f.counts = counts;
+            let af: Vec<f64> = f.sites.iter().map(|s| s.pop_af[0]).collect();
+            let one = contamination(&f.counts, |i| af[i], |_| true, 0.002, 1000);
+            let two = foreign_mixture(&f, |_| true, 0.002, 1000, &[1.0, 0.0], &one);
+            if alpha == 0.0 {
+                assert!(two.map_or(0.0, |t| t.alpha) < 0.001);
+                continue;
+            }
+            let two = two.unwrap();
+            assert!(one.alpha > alpha + 0.005, "one ancestry: {}", one.alpha);
+            assert!((two.alpha - alpha).abs() < 0.003, "two ancestries: {}", two.alpha);
+            assert!(two.own[0] > 0.95 && two.foreign[1] > 0.9, "{two:?}");
         }
     }
 

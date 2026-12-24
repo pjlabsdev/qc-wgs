@@ -89,8 +89,14 @@ const FP_MIN_DEPTH: u32 = 10;
 /// Anteile fremder DNA als Lesefehler: 5 % wurden zu 3,6 %, 1 % zu 0.
 const FP_ERR_MIN: f64 = 1e-4;
 
+/// Gewinn an Log-Likelihood, ab dem die Schätzung mit eigener Herkunft für die fremde Person gilt
+/// und deren Herkunft genannt wird. Bei Mischungen aus zwei Menschen derselben Gruppe (HG00096,
+/// HG00097) lag er höchstens bei 15; darunter ist die Schätzung mit einer Herkunft genauer (bei
+/// 0,25 % fremder DNA im Mittel 0,03 statt 0,04 Punkte daneben).
+const FP_ORIGIN_GAIN: f64 = 20.0;
+
 /// Proben-Fingerabdruck, Herkunft und Verunreinigung, siehe `crate::fingerprint`.
-fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
+pub fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
     use crate::fingerprint::{Genotype, ancestry, contamination, is_autosome, is_x};
     let n = fp.sites.len();
     let (mut auto_called, mut auto_het, mut x_called, mut x_het) = (0u64, 0u64, 0u64, 0u64);
@@ -147,6 +153,13 @@ fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
         f.iter().zip(&weights).map(|(p, w)| p * w).sum()
     };
     let adjusted = contamination(&fp.counts, mixed_af, use_site, err, max_depth);
+    // eigene Herkunft für beide Personen (QC_WGS_FOREIGN_ANCESTRY=0: eine gemeinsame, wie bis 0.2.0)
+    let two = if std::env::var("QC_WGS_FOREIGN_ANCESTRY").is_ok_and(|v| v == "0") {
+        None
+    } else {
+        crate::fingerprint::foreign_mixture(fp, use_site, err, max_depth, &weights, &adjusted)
+    };
+    let clear = |t: &crate::fingerprint::Mixture| t.log_lik - adjusted.log_lik >= FP_ORIGIN_GAIN;
     let cont = |c: &crate::fingerprint::Contamination| {
         json!({
             "anteil": round_to(c.alpha, 5),
@@ -168,12 +181,174 @@ fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
             .map(|(p, w)| json!({ "population": p, "anteil": round_to(*w, 4) }))
             .collect::<Vec<_>>(),
         "verunreinigung": {
-            "anteil": round_to(adjusted.alpha, 5),
+            "anteil": round_to(two.as_ref().filter(|t| clear(t)).map_or(adjusted.alpha, |t| t.alpha), 5),
+            "mit_zwei_herkuenften": two.as_ref().map(|t| {
+                let gain = t.log_lik - adjusted.log_lik;
+                json!({
+                    "anteil": round_to(t.alpha, 5),
+                    "log_likelihood_gewinn": round_to(gain, 2),
+                    "herkunft_fremd": clear(t).then(|| {
+                        fp.populations.iter().zip(&t.foreign)
+                            .map(|(p, w)| json!({ "population": p, "anteil": round_to(*w, 4) }))
+                            .collect::<Vec<_>>()
+                    }),
+                })
+            }),
             "an_herkunft_angepasst": cont(&adjusted),
             "mit_gesamtfrequenz": cont(&plain),
             "lesefehler": round_to(err, 6),
             "hoechsttiefe": max_depth,
         },
+    })
+}
+
+/// Wie oft derselbe Read vorkommt, und die häufigen Sequenzen (`crate::repeats`).
+fn repeats_json(r: &crate::repeats::Repeats, frequent: &[crate::repeats::Frequent]) -> Value {
+    use crate::repeats::{FREQUENT, LEVELS, PREFIX, letters, source};
+    let Some(l) = r.levels(frequent) else { return Value::Null };
+    json!({
+        "reads": r.reads,
+        "verglichene_basen": PREFIX,
+        "vollstaendig_gezaehlt": l.exact,
+        "verbleibend_anteil": round_to(l.remaining, 6),
+        "stufen": LEVELS.iter().zip(l.reads).map(|(from, x)| json!([from, round_to(x, 6)])).collect::<Vec<_>>(),
+        "haeufig_ab_anteil": FREQUENT,
+        "haeufig": frequent.iter().map(|f| {
+            let seq = letters(f.key);
+            json!({ "anteil": round_to(f.share, 6), "herkunft": source(&seq), "sequenz": seq })
+        }).collect::<Vec<_>>(),
+    })
+}
+
+/// Zyklen je Fach der Kacheln und kleinste Zahl Basen, ab der ein Fach zählt: Bei 400 Basen mit
+/// einer Streuung um 8 liegt der Fehler des Mittels bei 0,4, weit unter der Warnschwelle 2.
+const TILE_CYCLES: usize = 5;
+const TILE_MIN_BASES: u64 = 400;
+
+/// Je Kachel die mittlere Qualität und die größte Abweichung nach unten von allen Kacheln im
+/// selben Zyklusbereich. `null` ohne Kacheln in den Namen.
+fn tiles_json(r: &crate::repeats::Repeats) -> Value {
+    if r.tiles.is_empty() {
+        return Value::Null;
+    }
+    let sums = |t: &crate::repeats::Tile| -> Vec<(u64, u64)> {
+        t.cycles.chunks(TILE_CYCLES).map(|c| c.iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))).collect()
+    };
+    let mut all: Vec<(u64, u64)> = Vec::new();
+    for t in r.tiles.values() {
+        for (i, (q, n)) in sums(t).into_iter().enumerate() {
+            if i == all.len() {
+                all.push((0, 0));
+            }
+            all[i].0 += q;
+            all[i].1 += n;
+        }
+    }
+    let mean = |x: (u64, u64)| x.0 as f64 / x.1 as f64;
+    let mut worst: Option<f64> = None;
+    let rows: Vec<Value> = r
+        .tiles
+        .iter()
+        .map(|((lane, tile), t)| {
+            let low = sums(t)
+                .into_iter()
+                .zip(&all)
+                .enumerate()
+                .filter(|(_, (x, _))| x.1 >= TILE_MIN_BASES)
+                .map(|(i, (x, a))| (mean(x) - mean(*a), i))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((d, _)) = low {
+                worst = Some(worst.map_or(d, |w: f64| w.min(d)));
+            }
+            let total = t.cycles.iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+            json!([lane, tile, t.reads, round_to(mean(total), 3), low.map(|x| round_to(x.0, 3)), low.map(|x| x.1 * TILE_CYCLES + 1)])
+        })
+        .collect();
+    json!({
+        "stichprobe_ein_read_von": crate::repeats::TILE_SAMPLE,
+        "zyklen_je_fach": TILE_CYCLES,
+        "groesste_abweichung": worst.map(|w| round_to(w, 3)),
+        "spalten": ["spur", "kachel", "reads", "q_mittel", "groesste_abweichung", "ab_zyklus"],
+        "kacheln": rows,
+    })
+}
+
+/// Abweichung der GC-Verteilung von einer Normalverteilung um ihren Gipfel, als Anteil der Reads
+/// (Rechnung wie FastQC, Modul Per sequence GC content).
+fn gc_deviation(gc: &[f64]) -> Option<f64> {
+    let total: f64 = gc.iter().sum();
+    if total < 2.0 {
+        return None;
+    }
+    let top = gc.iter().copied().fold(0.0, f64::max);
+    let first = gc.iter().position(|v| *v == top)?;
+    // FastQC mittelt den Gipfel über die Nachbarn, die noch über 90 % seiner Höhe liegen
+    let up = gc[first..].iter().take_while(|v| **v > 0.9 * top).count();
+    let down = gc[..first].iter().rev().take_while(|v| **v > 0.9 * top).count();
+    let mode = (first - down..first + up).map(|i| i as f64).sum::<f64>() / (up + down) as f64;
+    let var = gc.iter().enumerate().map(|(i, v)| (i as f64 - mode).powi(2) * v).sum::<f64>() / (total - 1.0);
+    if var <= 0.0 {
+        return None;
+    }
+    let normal = |i: f64| (-(i - mode).powi(2) / (2.0 * var)).exp() / (2.0 * std::f64::consts::PI * var).sqrt();
+    Some(gc.iter().enumerate().map(|(i, v)| (v / total - normal(i as f64)).abs()).sum())
+}
+
+/// Bewertung je Punkt mit den Grenzen von FastQC 0.12: `gut`, `auffaellig`, `schlecht` oder null
+/// (nicht bestimmbar), dazu der Messwert, der entscheidet.
+fn ratings_json(m: &crate::readqc::MateQc, repeats: &Value, tiles: &Value) -> Value {
+    use crate::readqc::{ADAPTERS, MAX_CYCLE, MAX_QUAL};
+    let w = MAX_QUAL + 1;
+    let rate = |value: Option<f64>, warn: bool, fail: bool, warn_at: Value, fail_at: Value| {
+        json!({
+            "wert": value.map(|v| round_to(v, 5)),
+            "bewertung": value.map(|_| if fail { "schlecht" } else if warn { "auffaellig" } else { "gut" }),
+            "auffaellig": warn_at,
+            "schlecht": fail_at,
+        })
+    };
+    let above = |v: Option<f64>, warn: f64, fail: f64| {
+        rate(v, v.is_some_and(|v| v > warn), v.is_some_and(|v| v > fail), json!(format!("> {warn}")), json!(format!("> {fail}")))
+    };
+    let below = |v: Option<f64>, warn: f64, fail: f64| {
+        rate(v, v.is_some_and(|v| v < warn), v.is_some_and(|v| v < fail), json!(format!("< {warn}")), json!(format!("< {fail}")))
+    };
+    let most = |a: Option<f64>, b: f64| Some(a.map_or(b, |a| a.max(b)));
+    let least = |a: Option<f64>, b: f64| Some(a.map_or(b, |a| a.min(b)));
+    // Zyklen am Ende, die nur wenige Reads erreichen, sagen nichts aus
+    let enough = (m.reads / 1000).max(1);
+    let (mut lower, mut median, mut balance, mut n_share) = (None, None, None, None);
+    for c in 0..m.cycles {
+        let q = &m.qual[c * w..(c + 1) * w];
+        if q.iter().sum::<u64>() >= enough {
+            lower = quantile(q, 0.25).as_f64().map_or(lower, |x| least(lower, x));
+            median = quantile(q, 0.5).as_f64().map_or(median, |x| least(median, x));
+        }
+        let b = &m.base[c * 5..c * 5 + 5];
+        let called = b[..4].iter().sum::<u64>();
+        if called >= enough {
+            let d = |x: u64, y: u64| x.abs_diff(y) as f64 / called as f64;
+            balance = most(balance, d(b[0], b[3]).max(d(b[1], b[2])));
+        }
+        if called + b[4] >= enough {
+            n_share = most(n_share, b[4] as f64 / (called + b[4]) as f64);
+        }
+    }
+    let usual = m.mean_qual.iter().enumerate().filter(|x| *x.1 > 0).max_by_key(|x| (x.1, std::cmp::Reverse(x.0))).map(|x| x.0 as f64);
+    let adapter = (0..ADAPTERS.len()).map(|a| m.adapter[a * MAX_CYCLE..(a + 1) * MAX_CYCLE].iter().sum::<u64>()).max();
+    let lengths = m.gc_by_len.len() as f64;
+    json!({
+        "qualitaet_unteres_viertel": below(lower, 10.0, 5.0),
+        "qualitaet_median": below(median, 25.0, 20.0),
+        "qualitaet_haeufigstes_mittel": below(usual, 27.0, 20.0),
+        "qualitaet_je_kachel": below(tiles["groesste_abweichung"].as_f64(), -2.0, -5.0),
+        "basen_je_zyklus": above(balance, 0.1, 0.2),
+        "gc_verteilung": above(gc_deviation(&m.gc_percent()), 0.15, 0.3),
+        "n_je_zyklus": above(n_share, 0.05, 0.2),
+        "read_laengen": rate(Some(lengths), lengths > 1.0, m.gc_by_len.contains_key(&0), json!("> 1"), json!("0")),
+        "wiederholte_reads": above(repeats["verbleibend_anteil"].as_f64().map(|x| 1.0 - x), 0.2, 0.5),
+        "haeufige_sequenzen": above(repeats["haeufig"].as_array().map(|l| l.first().and_then(|f| f["anteil"].as_f64()).unwrap_or(0.0)), 0.001, 0.01),
+        "adapter": above(adapter.filter(|_| m.reads > 0).map(|a| a as f64 / m.reads as f64), 0.05, 0.1),
     })
 }
 
@@ -227,6 +402,8 @@ fn readqc_json(r: &crate::ReadQc) -> Value {
                     })
                 })
                 .collect();
+            let repeats = repeats_json(&m.repeats, &m.repeats.frequent());
+            let tiles = tiles_json(&m.repeats);
             json!({
                 "reads": m.reads,
                 "basen": m.bases,
@@ -238,6 +415,9 @@ fn readqc_json(r: &crate::ReadQc) -> Value {
                 "telomer_wiederholungen": sparse(&m.telomere),
                 "telomerisch_ab_k": m.telomeric(TEL_K),
                 "gc_48_52": m.gc_48_52,
+                "bewertung": ratings_json(m, &repeats, &tiles),
+                "wiederholungen": repeats,
+                "kacheln": tiles,
             })
         })
         .collect();

@@ -17,8 +17,8 @@ version of the schema; they do not change any more, only new ones are added.
 | `qualitaet` | bases, mean quality, share from Q30 |
 | `fehler` | mismatches, inserted, deleted and clipped bases, error rate |
 | `abdeckung` | `autosomen` (per read, without duplicates), `fragmente` (overlap of a pair counted once, like mosdepth), `geschlecht`, `contigs` |
-| `lesequalitaet` | per cycle: quality, bases, N, GC; adapters; telomere length |
-| `fingerabdruck` | genotypes at the common SNVs (`genotypen`, one character per site of the table `tafel`: `0`, `1`, `2` or `.`), `verunreinigung` (foreign DNA), `herkunft` (ancestry) |
+| `lesequalitaet` | per cycle: quality, bases, N, GC; adapters; `wiederholungen` (repeated and frequent reads); `kacheln` (quality per tile); `bewertung` (`gut`, `auffaellig`, `schlecht` by the limits of FastQC, with value and limits); telomere length |
+| `fingerabdruck` | genotypes at the common SNVs (`genotypen`, one character per site of the table `tafel`: `0`, `1`, `2` or `.`), `verunreinigung` (foreign DNA: `anteil` is the share used, `an_herkunft_angepasst` the estimate with one ancestry for both persons, `mit_zwei_herkuenften` the one with an ancestry for each), `herkunft` (ancestry) |
 | `referenz` | GRCh38, GRCh37 or null |
 
 A run on FASTQ holds only `datei`, `qualitaet` and `lesequalitaet`.

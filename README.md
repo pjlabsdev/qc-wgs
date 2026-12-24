@@ -28,8 +28,43 @@ parts side by side.
 | [`qc-wgs relate`](docs/manual/relate.md) | same person, parent and child, siblings or unrelated |
 | [`qc-wgs mcp`](docs/manual/mcp.md) | server for Claude and other agents |
 
-The [manual](docs/manual/README.md) covers every command, file, [method](docs/manual/method.md)
+How it works: [workflow](docs/ablauf.html) ([Deutsch](docs/ablauf.de.html)). The
+[manual](docs/manual/README.md) covers every command, file, [method](docs/manual/method.md)
 and [error code](docs/manual/errors.md).
+
+## Validation
+
+3,202 people of the 1000 Genomes Project, with the pedigree and the sampled group as truth
+([method and limits](validation/README.md)):
+
+| Question | Right | Total |
+|---|---|---|
+| Parent and child recognised | 1,206 | 1,206 |
+| Siblings recognised | 5 | 5 |
+| Largest ancestry share fits, EAS | 585 | 585 |
+| Largest ancestry share fits, EUR | 633 | 633 |
+| Largest ancestry share fits, SAS | 601 | 601 |
+| Largest ancestry share fits, AFR | 891 | 893 |
+| Largest ancestry share fits, AMR | 378 | 490 |
+
+Of 5,123,590 pairs that the pedigree does not list as related, 21 were called parent and child or
+siblings.
+
+Coverage per fragment, against plain counting of every position in regions of HG00096: 0 of
+10,017,345 covered positions differ.
+
+Foreign DNA, on real reads of four people of EUR, EAS and AFR mixed in known shares, 60 mixtures
+per share. Largest error in percentage points, with an ancestry of its own for the foreign person
+(used) and with one ancestry for both:
+
+| Foreign DNA | Largest error | With one ancestry |
+|---|---|---|
+| 0 % | 0.00 | 0.00 |
+| 1 % | 0.11 | 0.40 |
+| 3 % | 0.17 | 1.09 |
+| 5 % | 0.36 | 1.56 |
+| 10 % | 0.65 | 2.23 |
+| 20 % | 0.76 | 2.97 |
 
 ## As a library
 

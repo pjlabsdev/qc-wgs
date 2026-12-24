@@ -379,6 +379,43 @@ fn base_chart(l: &Lang, m: &Value, name: &str) -> String {
     format!("<h3>{name}</h3>{}<div class=\"keys\">{keys}</div>", c.svg(name))
 }
 
+/// Rated items: key in the facts, German, English, kind of the value (share, number, quality).
+const RATINGS: [(&str, &str, &str, char); 11] = [
+    ("qualitaet_unteres_viertel", "Unteres Viertel der Qualität, schlechtester Zyklus", "Lower quartile of quality, worst cycle", 'q'),
+    ("qualitaet_median", "Median der Qualität, schlechtester Zyklus", "Median quality, worst cycle", 'q'),
+    ("qualitaet_haeufigstes_mittel", "Häufigste mittlere Qualität eines Reads", "Most common mean quality of a read", 'q'),
+    ("qualitaet_je_kachel", "Schlechteste Kachel gegen alle Kacheln", "Worst tile against all tiles", 'q'),
+    ("basen_je_zyklus", "Größter Unterschied A zu T oder G zu C", "Largest difference of A to T or G to C", '%'),
+    ("gc_verteilung", "GC-Anteil, Abweichung von der Normalverteilung", "GC content, deviation from a normal distribution", '%'),
+    ("n_je_zyklus", "Unbestimmte Basen (N), schlechtester Zyklus", "Unknown bases (N), worst cycle", '%'),
+    ("read_laengen", "Verschiedene Read-Längen", "Different read lengths", 'n'),
+    ("wiederholte_reads", "Wiederholte Reads", "Repeated reads", '%'),
+    ("haeufige_sequenzen", "Häufigste Sequenz", "Most frequent sequence", '%'),
+    ("adapter", "Häufigster Adapter", "Most frequent adapter", '%'),
+];
+
+/// Share of the reads by how often they occur, one row of bars per mate.
+fn repeats_chart(l: &Lang, mates: &[Value]) -> String {
+    let mut out = String::new();
+    for (i, m) in mates.iter().enumerate().take(2) {
+        let levels = list(&m["wiederholungen"]["stufen"]);
+        if levels.is_empty() {
+            continue;
+        }
+        let name = |k: usize| {
+            let from = f(&levels[k][0]);
+            match levels.get(k + 1).map(|n| f(&n[0])) {
+                Some(next) if next == from + 1.0 => l.num(from, 0),
+                _ => format!("≥{}", l.num(from, 0)),
+            }
+        };
+        let items: Vec<(String, f64)> = (0..levels.len()).map(|k| (name(k), 100.0 * f(&levels[k][1]))).collect();
+        let title = format!("Read {}: {} {}", i + 1, l.pct(&m["wiederholungen"]["verbleibend_anteil"], 1), l.t("bleiben, wenn jede Sequenz einmal zählt", "remain if every sequence counts once"));
+        out += &format!("<h3>{title}</h3>{}", bars(l, 230.0, &items, 1, l.t("Vorkommen derselben Sequenz", "Occurrences of the same sequence"), "Reads (%)", None));
+    }
+    out
+}
+
 fn mapq_chart(l: &Lang, facts: &Value) -> String {
     let n = f(&facts["mapq"]["reads"]);
     if n <= 0.0 {
@@ -485,6 +522,10 @@ fn details_tab(l: &Lang, facts: &Value, part: &Value) -> String {
         ];
         if v.is_object() {
             rows.push(vec![l.t("Fremde DNA", "Foreign DNA").into(), l.pct(&v["anteil"], 2), format!("{} {}; {} {}; {} {}", l.int(&v["an_herkunft_angepasst"]["stellen"]), l.t("Stellen", "sites"), l.t("Abstand der Log-Likelihood zu 0 %", "log-likelihood distance to 0 %"), l.num(f(&v["an_herkunft_angepasst"]["log_likelihood_abstand"]), 1), l.t("Lesefehler", "read error"), l.pct(&v["lesefehler"], 3))]);
+            let most = list(&v["mit_zwei_herkuenften"]["herkunft_fremd"]).iter().max_by(|a, b| f(&a["anteil"]).total_cmp(&f(&b["anteil"])));
+            if let Some(m) = most {
+                rows.push(vec![l.t("Herkunft der fremden DNA", "Ancestry of the foreign DNA").into(), l.msg(&json!({"key": format!("pop-{}", m["population"].as_str().unwrap_or(""))})), l.t("eigene Herkunft für beide Personen erklärt die Allele deutlich besser", "an ancestry of its own for each person explains the alleles much better").into()]);
+            }
             rows.push(vec![l.t("Fremde DNA ohne Anpassung an die Herkunft", "Foreign DNA without adapting to ancestry").into(), l.pct(&v["mit_gesamtfrequenz"]["anteil"], 2), l.t("Allelfrequenzen über alle Gruppen von gnomAD", "allele frequencies over all gnomAD groups").into()]);
             let fp = &facts["fingerabdruck"];
             rows.push(vec![l.t("Fingerabdruck", "Fingerprint").into(), format!("{} / {}", l.int(&fp["autosomen"]["bestimmt"]), l.int(&fp["stellen"])), format!("{} {}; {} {}", l.t("autosomale Stellen mit Genotyp; mittlere Tiefe", "autosomal sites with a genotype; median depth"), l.int(&fp["mediantiefe"]), l.t("gemischterbig", "heterozygous"), l.pct(&fp["autosomen"]["gemischt_anteil"], 1))]);
@@ -561,6 +602,49 @@ fn details_tab(l: &Lang, facts: &Value, part: &Value) -> String {
         .collect();
     if !rows.is_empty() {
         section(l.t("Adapter in den Reads", "Adapters in the reads"), table(&["Read", "Adapter", l.t("Anfang", "Start"), l.t("Reads damit", "Reads with it"), l.t("Anteil", "Share")], 3, &rows));
+    }
+    let repeated = repeats_chart(l, mates);
+    if !repeated.is_empty() {
+        section(l.t("Wiederholte Reads", "Repeated reads"), format!("<div class=\"panel fig\">{repeated}<p class=\"note\">{}</p></div>", l.t("Verglichen werden die ersten 50 Basen. Bei großen Dateien ist es eine Schätzung aus einer Stichprobe über die ganze Datei.", "The first 50 bases are compared. For large files this is an estimate from a sample over the whole file.")));
+    }
+    let rows: Vec<Vec<String>> = mates
+        .iter()
+        .enumerate()
+        .flat_map(|(i, m)| list(&m["wiederholungen"]["haeufig"]).iter().take(20).map(move |a| (i, a)))
+        .map(|(i, a)| vec![format!("Read {}", i + 1), esc(a["sequenz"].as_str().unwrap_or("")), match a["herkunft"].as_str() { Some("telomere") => l.t("Telomer", "telomere").into(), Some(x) => esc(x), None => "-".into() }, l.pct(&a["anteil"], 2)])
+        .collect();
+    if !rows.is_empty() {
+        section(l.t("Häufige Sequenzen", "Frequent sequences"), table(&["Read", l.t("Erste Basen", "First bases"), l.t("Vermutliche Herkunft", "Probable origin"), l.t("Anteil", "Share")], 3, &rows));
+    }
+    let rows: Vec<Vec<String>> = RATINGS
+        .iter()
+        .filter(|_| mates.iter().any(|m| m["bewertung"].is_object()))
+        .map(|(id, de, en, kind)| {
+            let mut row = vec![l.t(de, en).to_string()];
+            for m in mates {
+                let r = &m["bewertung"][*id];
+                let word = match r["bewertung"].as_str() {
+                    Some("gut") => l.t("gut", "pass"),
+                    Some("auffaellig") => l.t("auffällig", "warn"),
+                    Some("schlecht") => l.t("schlecht", "fail"),
+                    _ => "-",
+                };
+                let v = match (r["wert"].as_f64(), kind) {
+                    (None, _) => String::new(),
+                    (Some(_), '%') => format!(" ({})", l.pct(&r["wert"], 2)),
+                    (Some(v), 'n') => format!(" ({})", l.num(v, 0)),
+                    (Some(v), _) => format!(" ({})", l.num(v, 1)),
+                };
+                row.push(format!("{word}{v}"));
+            }
+            row
+        })
+        .collect();
+    if !rows.is_empty() {
+        let mut head = vec![l.t("Punkt", "Item").to_string()];
+        head.extend((1..=mates.len()).map(|i| format!("Read {i}")));
+        let head: Vec<&str> = head.iter().map(|s| s.as_str()).collect();
+        section(l.t("Lesequalität nach den Grenzen von FastQC", "Read quality by the limits of FastQC"), format!("{}<p class=\"note\">{}</p>", table(&head, 1, &rows), l.t("Die Grenzen gelten für beliebige Bibliotheken. Bei ganzen Genomen ist eine Auffälligkeit bei Read-Längen oder GC-Anteil üblich und kein Mangel.", "The limits are made for any library. For whole genomes a warning on read lengths or GC content is common and no defect.")));
     }
     if let Some(t) = facts["lesequalitaet"]["telomer"].as_object() {
         let n: f64 = mates.iter().map(|m| f(&m["telomerisch_ab_k"])).sum();
