@@ -22,6 +22,7 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       # the library alone, as Genome 4 uses it
       - run: cargo clippy --no-default-features --lib -- -D warnings
+      - run: cargo clippy --no-default-features --features facts --lib -- -D warnings
       - run: cargo test --release
       - name: Start files are valid scripts
         shell: bash
