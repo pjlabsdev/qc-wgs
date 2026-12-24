@@ -221,7 +221,7 @@ impl Server {
             "version" => {
                 Ok(json!({
                     "tool": "qc-wgs", "version": env!("CARGO_PKG_VERSION"), "commit": option_env!("QC_WGS_COMMIT").unwrap_or("unknown"),
-                    "log_schema": crate::runlog::SCHEMA, "result_schema": crate::page::SCHEMA, "report_schema": crate::report::SCHEMA,
+                    "log_schema": crate::runlog::SCHEMA, "result_schema": crate::facts::SCHEMA, "report_schema": crate::report::SCHEMA,
                     "site_table": {"id": crate::fingerprint::PANEL_ID, "sites": crate::fingerprint::panel_autosomal().len(), "assemblies": ["GRCh38", "GRCh37"]},
                 }))
             }

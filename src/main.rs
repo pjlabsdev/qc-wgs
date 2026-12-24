@@ -1,7 +1,7 @@
 use qc_wgs::fingerprint::{self, PANEL_ID};
 use qc_wgs::relate::{self, Genotypes};
 use qc_wgs::scan::{self, By, Options, Progress};
-use qc_wgs::{errors, mcp, mosdepth, page, report, runlog};
+use qc_wgs::{errors, facts, html, mcp, mosdepth, report, runlog};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -108,6 +108,11 @@ fn base(p: &str) -> String {
     Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// German system language, or as set with QC_WGS_LANG
+fn german() -> bool {
+    std::env::var("QC_WGS_LANG").or_else(|_| std::env::var("LC_ALL")).or_else(|_| std::env::var("LANG")).unwrap_or_default().starts_with("de")
+}
+
 fn commit() -> &'static str {
     option_env!("QC_WGS_COMMIT").unwrap_or("unknown")
 }
@@ -125,10 +130,10 @@ fn write_report(facts: &Value, json_name: &str, bytes: &[u8], out: &str, sample:
     for q in part["quality"]["items"].as_array().into_iter().flatten() {
         let id = q["id"].as_str().unwrap_or("");
         let en = part["messages"]["en"].as_str().unwrap_or("");
-        runlog::decision("report", id, if q["ok"] == false { "outside the limit" } else { "within the limit" }, &format!("{} ({})", q["value"], report::resolve(en, &q["requirement"])), q.clone());
+        runlog::decision("report", id, if q["ok"] == false { "outside the limit" } else { "within the limit" }, &format!("{} ({})", q["value"], report::resolve(en, &q["requirement"], false)), q.clone());
     }
     write(&format!("{out}.report.json"), &pretty(&part));
-    write(&format!("{out}.html"), page::html(facts).as_bytes());
+    write(&format!("{out}.html"), html::page(facts, &part, german()).as_bytes());
 }
 
 fn sample_name(facts: &Value, given: Option<&str>, out: &str) -> String {
@@ -244,7 +249,7 @@ fn qc(args: &[String]) {
     let facts = if fastq {
         let paths: Vec<PathBuf> = std::iter::once(input).chain(a.get("--fastq2")).map(PathBuf::from).collect();
         let r = watched("count", &progress, || scan::fastq(&paths, &opt, &progress)).unwrap_or_else(|(c, m)| errors::fail(c, &m));
-        let facts = page::fastq_facts(&paths, &r);
+        let facts = facts::fastq_facts(&paths, &r);
         step.end(json!({"bases": facts["qualitaet"]["basen"]}));
         facts
     } else {
@@ -257,7 +262,7 @@ fn qc(args: &[String]) {
         }
         runlog::decision("count", "assembly", s.build.map_or("unknown", |b| b.name()), "from names and lengths of the contigs in the header", json!({"contigs": s.qc.contigs.len()}));
         let step = runlog::begin("evaluate");
-        let facts = page::facts(path, &s.header_text, &s.qc, Some(&s.depth), s.build, &[]);
+        let facts = facts::facts(path, &s.header_text, &s.qc, Some(&s.depth), s.build, &[]);
         let sex = &facts["abdeckung"]["geschlecht"];
         runlog::decision("evaluate", "sex", sex["deutung"].as_str().unwrap_or("?"), "from the coverage of X and Y relative to the autosomes", sex.clone());
         if let Some(v) = facts["fingerabdruck"].as_object() {
@@ -279,10 +284,10 @@ fn qc(args: &[String]) {
         facts
     };
     let step = runlog::begin("write");
-    let bytes = pretty(&page::envelope(&facts));
+    let bytes = pretty(&facts::envelope(&facts));
     write(&json_path, &bytes);
     // report and page come from the file as written, so that `qc-wgs report` gives the same bytes
-    let facts = serde_json::from_slice(&bytes).ok().and_then(|v| page::from_envelope(&v)).unwrap_or(facts);
+    let facts = serde_json::from_slice(&bytes).ok().and_then(|v| facts::from_envelope(&v)).unwrap_or(facts);
     let sample = sample_of(&facts);
     write_report(&facts, &base(&json_path), &bytes, out, &sample, json!(infos), Some(runlog::secs()));
     step.end(json!({"files": 3}));
@@ -298,10 +303,9 @@ fn finish(out: &str, mut outputs: Vec<String>, ends: &[&str]) {
 /// The key findings on stdout.
 fn summary(report_json: &str) {
     let Ok(part) = std::fs::read_to_string(report_json).map_err(|_| ()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|_| ())) else { return };
-    let lang = std::env::var("QC_WGS_LANG").or_else(|_| std::env::var("LC_ALL")).or_else(|_| std::env::var("LANG")).unwrap_or_default();
-    let m = part["messages"][if lang.starts_with("de") { "de" } else { "en" }].as_str().unwrap_or("");
+    let m = part["messages"][if german() { "de" } else { "en" }].as_str().unwrap_or("");
     for f in part["findings"].as_array().into_iter().flatten() {
-        println!("{}", report::resolve(m, &f["text"]));
+        println!("{}", report::resolve(m, &f["text"], german()));
     }
 }
 
@@ -309,7 +313,7 @@ fn read_facts(p: &str) -> (Value, Vec<u8>) {
     need(p);
     let bytes = std::fs::read(p).unwrap_or_else(|e| errors::fail("QC-E021", &format!("{p}: {e}")));
     let v: Value = serde_json::from_slice(&bytes).unwrap_or_else(|e| errors::fail("QC-E021", &format!("{p}: {e}")));
-    let Some(f) = page::from_envelope(&v) else { errors::fail("QC-E021", &format!("{p}: schema {} instead of {}", v["schema"], page::SCHEMA)) };
+    let Some(f) = facts::from_envelope(&v) else { errors::fail("QC-E021", &format!("{p}: schema {} instead of {}", v["schema"], facts::SCHEMA)) };
     (f, bytes)
 }
 

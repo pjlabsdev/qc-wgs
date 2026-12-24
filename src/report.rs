@@ -96,14 +96,23 @@ pub fn ftl(de: bool) -> String {
     MSG.iter().map(|(k, d, e)| format!("{k} = {}\n", if de { d } else { e })).collect()
 }
 
-/// a message with its arguments, from the Fluent text of the part (one line per message)
-pub fn resolve(ftl: &str, t: &Value) -> String {
+/// a message with its arguments, from the Fluent text of the part (one line per message); `de`:
+/// numbers with a decimal comma
+pub fn resolve(ftl: &str, t: &Value, de: bool) -> String {
     let key = t["key"].as_str().unwrap_or("");
     let Some(mut s) = ftl.lines().find_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix(" = ")).map(|x| x.to_string())) else {
         return format!("[{key}]");
     };
     for (k, v) in t["args"].as_object().into_iter().flatten() {
-        let v = if v.is_object() { resolve(ftl, v) } else { v.as_str().map(|x| x.to_string()).unwrap_or_else(|| v.to_string()) };
+        let v = match v {
+            Value::Object(_) => resolve(ftl, v, de),
+            Value::String(x) => x.clone(),
+            Value::Number(n) => {
+                let x = n.as_f64().unwrap_or(0.0).to_string();
+                if de { x.replace('.', ",") } else { x }
+            }
+            v => v.to_string(),
+        };
         s = s.replace(&format!("{{ ${k} }}"), &v);
     }
     s
@@ -136,7 +145,7 @@ pub struct Origin<'a> {
     pub runtime: Option<f64>,
 }
 
-/// The report part from the facts (`crate::page::facts`).
+/// The report part from the facts (`crate::facts::facts`).
 pub fn build(f: &Value, o: &Origin) -> Value {
     let source = |path: &str| json!({"file": o.file, "path": format!("result.{path}")});
     let mut findings: Vec<Value> = Vec::new();
@@ -210,7 +219,7 @@ pub fn build(f: &Value, o: &Origin) -> Value {
                     let named: Vec<String> = groups
                         .iter()
                         .filter(|g| g.1 >= 0.05)
-                        .map(|g| format!("{} {} %", resolve(&m, &json!({"key": format!("pop-{}", g.0)})), round(100.0 * g.1, 0)))
+                        .map(|g| format!("{} {} %", resolve(&m, &json!({"key": format!("pop-{}", g.0)}), de), round(100.0 * g.1, 0)))
                         .collect();
                     named.join(", ")
                 };
@@ -294,7 +303,7 @@ pub fn build(f: &Value, o: &Origin) -> Value {
             "sample": o.sample, "inputs": o.inputs, "assembly": f["referenz"],
             "data": [{"name": "gnomAD v4.1 genomes, common SNVs", "version": crate::fingerprint::PANEL_ID}],
             "runtime_s": o.runtime.map(|t| round(t, 1)),
-            "result": {"file": o.file, "schema": crate::page::SCHEMA, "crc32": crc(o.bytes)},
+            "result": {"file": o.file, "schema": crate::facts::SCHEMA, "crc32": crc(o.bytes)},
             "notice": tx("ruo", json!({})),
         }),
     );
@@ -326,8 +335,8 @@ fn references() -> Value {
 /// the part as plain text in one language
 pub fn text(part: &Value, de: bool) -> String {
     let m = part["messages"][if de { "de" } else { "en" }].as_str().unwrap_or("").to_string();
-    let r = |t: &Value| if t.is_object() { resolve(&m, t) } else { t.as_str().map(|s| s.to_string()).unwrap_or_else(|| t.to_string()) };
-    let sec = |k: &str| format!("\n{}\n", resolve(&m, &json!({"key": k})));
+    let r = |t: &Value| if t.is_object() { resolve(&m, t, de) } else { t.as_str().map(|s| s.to_string()).unwrap_or_else(|| t.to_string()) };
+    let sec = |k: &str| format!("\n{}\n", resolve(&m, &json!({"key": k}), de));
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let h = &part["head"];
     let mut o = format!("{} · {} · qc-wgs {}\n{}\n", r(&h["title"]), r(&h["sample"]), r(&h["version"]), r(&h["notice"]));

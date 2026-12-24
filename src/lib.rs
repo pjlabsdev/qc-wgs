@@ -27,11 +27,13 @@ pub mod scan;
 #[cfg(feature = "program")]
 pub mod errors;
 #[cfg(feature = "program")]
+pub mod html;
+#[cfg(feature = "program")]
 pub mod mcp;
 #[cfg(feature = "program")]
 pub mod mosdepth;
 #[cfg(feature = "program")]
-pub mod page;
+pub mod facts;
 #[cfg(feature = "program")]
 pub mod report;
 #[cfg(feature = "program")]
