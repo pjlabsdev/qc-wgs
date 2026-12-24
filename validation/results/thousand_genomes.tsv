@@ -1,0 +1,34 @@
+measure	pedigree	called	value
+sites			12629
+people			3202
+pairs	none, other group	unrelated	4055570
+pairs	none, same group	parent-child	8
+pairs	none, same group	second-degree	36
+pairs	none, same group	siblings	13
+pairs	none, same group	unrelated	1067963
+pairs	parent-child	parent-child	1206
+pairs	siblings	siblings	5
+relatedness_min	parent-child		0.446
+relatedness_median	parent-child		0.504
+relatedness_max	parent-child		0.577
+relatedness_min	siblings		0.440
+relatedness_median	siblings		0.498
+relatedness_max	siblings		0.576
+ancestry_people	AFR	afr	891
+ancestry_mean_own_share	AFR	afr	0.991
+ancestry_people	AFR	amr	2
+ancestry_mean_own_share	AFR	amr	0.138
+ancestry_people	AMR	afr	7
+ancestry_mean_own_share	AMR	afr	0.193
+ancestry_people	AMR	amr	378
+ancestry_mean_own_share	AMR	amr	0.694
+ancestry_people	AMR	eas	1
+ancestry_mean_own_share	AMR	eas	0.461
+ancestry_people	AMR	nfe	104
+ancestry_mean_own_share	AMR	nfe	0.330
+ancestry_people	EAS	eas	585
+ancestry_mean_own_share	EAS	eas	0.961
+ancestry_people	EUR	nfe	633
+ancestry_mean_own_share	EUR	nfe	0.840
+ancestry_people	SAS	sas	601
+ancestry_mean_own_share	SAS	sas	0.853

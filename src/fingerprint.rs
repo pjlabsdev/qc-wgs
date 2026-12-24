@@ -507,12 +507,12 @@ pub fn ancestry(fp: &Fingerprint, min_depth: u32, rounds: usize) -> Vec<f64> {
     w
 }
 
-/// Chromosom 1 bis 22 (mit oder ohne `chr`).
 /// Which entries of the built-in table (and of `genotype_string`) lie on an autosome.
 pub fn panel_autosomal() -> Vec<bool> {
     Fingerprint::parse(PANEL).expect("mitgelieferte Tabelle ist gültig").0.iter().map(|s| is_autosome(&s.contig)).collect()
 }
 
+/// Chromosom 1 bis 22 (mit oder ohne `chr`).
 pub fn is_autosome(name: &str) -> bool {
     let n = name.strip_prefix("chr").unwrap_or(name);
     matches!(n.parse::<u32>(), Ok(1..=22)) && !n.starts_with('0')

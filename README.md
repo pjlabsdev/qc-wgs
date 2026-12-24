@@ -31,6 +31,24 @@ parts side by side.
 The [manual](docs/manual/README.md) covers every command, file, [method](docs/manual/method.md)
 and [error code](docs/manual/errors.md).
 
+## Validation
+
+3,202 people of the 1000 Genomes Project, with the pedigree and the sampled group as truth
+([method and limits](validation/README.md)):
+
+| Question | Right | Total |
+|---|---|---|
+| Parent and child recognised | 1,206 | 1,206 |
+| Siblings recognised | 5 | 5 |
+| Largest ancestry share fits, EAS | 585 | 585 |
+| Largest ancestry share fits, EUR | 633 | 633 |
+| Largest ancestry share fits, SAS | 601 | 601 |
+| Largest ancestry share fits, AFR | 891 | 893 |
+| Largest ancestry share fits, AMR | 378 | 490 |
+
+Of 5,123,590 pairs that the pedigree does not list as related, 21 were called parent and child or
+siblings.
+
 ## As a library
 
 Genome 4 counts with the same code while it writes a BAM. Without the program the crate has no

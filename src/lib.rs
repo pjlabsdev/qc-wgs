@@ -20,7 +20,7 @@ pub mod relate;
 
 pub use flagstat::{Counts, FlagStats};
 pub use qc::{BamQc, ContigQc, HistSummary};
-pub use readqc::ReadQc;
+pub use readqc::{ReadCounter, ReadQc};
 
 #[cfg(feature = "program")]
 pub mod scan;

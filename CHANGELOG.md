@@ -11,5 +11,9 @@
 - `qc-wgs report`: report and page again from a result, also from `genome fq2bam`.
 - `qc-wgs relate`: relatedness of samples from their fingerprints, also between GRCh38 and GRCh37.
 - `qc-wgs mcp`, `diag` and `update`, stable error codes, manual.
+- Read quality is counted several times faster (`ReadCounter`), with the same result: bases
+  and qualities go to small counters first, and adapters and telomere repeats are searched exactly
+  only in reads where a fast comparison allows a hit.
+- `qc-wgs-validate` measures relatedness and ancestry on 3,202 people of the 1000 Genomes Project.
 - The counting code comes from Genome 4 (gc-bam) and is now kept here. Without the feature
   `program` the crate has no dependencies.

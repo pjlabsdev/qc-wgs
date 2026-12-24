@@ -6,7 +6,7 @@
 
 use crate::depth::{Depth, Plan};
 use crate::fingerprint::{Build, Fingerprint};
-use crate::{BamQc, ReadQc};
+use crate::{BamQc, ReadCounter, ReadQc};
 use gc_io::{bam, bgzf, cram};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
@@ -244,9 +244,7 @@ fn count_part(path: &Path, part: &Part, setup: &Setup, progress: &Arc<Progress>)
     let mut depth = setup.depth();
     qc.start_at(part.from);
     depth.start_at(part.from);
-    if setup.read_quality {
-        qc.reads = Some(Box::default());
-    }
+    let mut reads = setup.read_quality.then(ReadCounter::default);
     qc.fingerprint = setup.fingerprint.clone().map(Box::new);
     let mut rec = Vec::with_capacity(1024);
     loop {
@@ -269,7 +267,11 @@ fn count_part(path: &Path, part: &Part, setup: &Setup, progress: &Arc<Progress>)
         }
         qc.push(&rec).map_err(|e| PartError::Failure(unsorted(path, &e)))?;
         depth.push(&rec);
+        if let Some(r) = reads.as_mut() {
+            r.add_record(&rec);
+        }
     }
+    qc.reads = reads.map(|r| Box::new(r.finish()));
     qc.finish_at(part.to);
     depth.finish_at(part.to);
     Ok((qc, depth))
@@ -454,13 +456,12 @@ fn stream(path: &Path, setup: &Setup, threads: usize, mut next: impl FnMut() -> 
             .map(|_| {
                 let read_rx = read_rx.clone();
                 s.spawn(move || {
-                    let mut q = ReadQc::default();
-                    let (mut seq, mut qual) = (Vec::new(), Vec::new());
+                    let mut q = ReadCounter::default();
                     loop {
                         let b = read_rx.lock().unwrap().recv();
-                        let Ok(b) = b else { return q };
+                        let Ok(b) = b else { return q.finish() };
                         for r in records(&b) {
-                            q.add_record(r, &mut seq, &mut qual);
+                            q.add_record(r);
                         }
                     }
                 })

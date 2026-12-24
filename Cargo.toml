@@ -17,6 +17,11 @@ name = "qc-wgs"
 path = "src/main.rs"
 required-features = ["program"]
 
+[[bin]]
+name = "qc-wgs-validate"
+path = "src/bin/qc-wgs-validate/main.rs"
+required-features = ["program"]
+
 [features]
 default = ["program"]
 # files, report and command line; without it the crate only counts raw BAM records and FASTQ reads
