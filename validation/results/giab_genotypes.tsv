@@ -1,0 +1,7 @@
+sample	rule	sites	right	wrong	open
+HG002	qc-wgs	11917	11902	0	15
+HG002	limits of Somalier	11917	11203	0	714
+HG003	qc-wgs	11870	11843	0	27
+HG003	limits of Somalier	11870	11058	0	812
+HG004	qc-wgs	11872	11851	2	19
+HG004	limits of Somalier	11872	11150	1	721

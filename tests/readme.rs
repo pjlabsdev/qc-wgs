@@ -44,6 +44,18 @@ fn numbers_come_from_the_results() {
         }
         rows.push(format!("| {} % | {:.2} | {:.2} |", (c[0] * 100.0).round(), c[3].abs() * 100.0, c[5].abs() * 100.0));
     }
+    for l in include_str!("../validation/results/giab_genotypes.tsv").lines().skip(1) {
+        let c: Vec<&str> = l.split('\t').collect();
+        if c[1] == "qc-wgs" {
+            let n: Vec<String> = c[2..].iter().map(|x| thousands(x.parse().unwrap())).collect();
+            rows.push(format!("| {} | {} |", c[0], n.join(" | ")));
+        }
+    }
+    for l in include_str!("../validation/results/giab_foreign.tsv").lines().skip(1) {
+        let c: Vec<&str> = l.split('\t').collect();
+        let share = |i: usize| c[i].parse::<f64>().unwrap() * 100.0;
+        rows.push(format!("| {} | {:.2} % | {:.2} % | {:.2} % |", c[0], share(3), share(4), share(5)));
+    }
     for r in rows {
         assert!(readme.contains(&r), "README lacks: {r}");
     }

@@ -67,6 +67,28 @@ The limit from which the estimate with two ancestries is used was set on the pai
 HG00097; the four people are therefore not unseen data for it.
 
 
+## GIAB: genotypes, and foreign DNA that is really there
+
+The public NovaSeq files of HG001 to HG007 (30x, PCR-free) contain a little DNA of each other. At
+sites where a sample is homozygous, a base of the other allele comes from somebody else, and the
+known genotypes of the other six tell from whom. `giab` fits the shares of the six, of somebody else
+(allele frequency of gnomAD) and of read errors to these bases, without the estimate of qc-wgs.
+Genotypes are those of the GIAB benchmark 4.2.1 for HG002, HG003 and HG004 and from the reads for
+the others.
+
+```
+U=https://storage.googleapis.com/brain-genomics-public/research/sequencing/grch38/bam/novaseq/wgs_pcr_free/30x
+python3 tools/fetch_reads.py data/sites_gnomad41.tsv $U/HG002.novaseq.pcr-free.30x.dedup.grch38.bam GRCh38.fa giab/HG002.bam   # and the others
+B=https://storage.googleapis.com/deepvariant/case-study-testdata
+curl --output-dir giab -O $B/HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz -O $B/HG002_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.bed   # and HG003, HG004
+cargo run --release --bin qc-wgs-validate -- giab giab validation/results
+```
+
+Results: `giab_genotypes.tsv` (also with the limits of Somalier 0.3 on the same counts) and
+`giab_foreign.tsv`. A real share rests on 350 to 820 foreign bases, so it is uncertain by 4 to 5 %
+of its value. The rules for genotypes and the list of unreliable sites were set on these samples;
+they are not unseen data for them.
+
 ## The tools that qc-wgs replaces
 
 `tools/compare_originals.sh` runs qc-wgs, mosdepth, VerifyBamID2, Somalier, TelSeq, FastQC and

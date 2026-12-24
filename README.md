@@ -59,12 +59,36 @@ per share. Largest error in percentage points, with an ancestry of its own for t
 
 | Foreign DNA | Largest error | With one ancestry |
 |---|---|---|
-| 0 % | 0.00 | 0.00 |
-| 1 % | 0.11 | 0.40 |
-| 3 % | 0.17 | 1.09 |
-| 5 % | 0.36 | 1.56 |
-| 10 % | 0.65 | 2.23 |
-| 20 % | 0.76 | 2.97 |
+| 0 % | 0.02 | 0.02 |
+| 1 % | 0.11 | 0.53 |
+| 3 % | 0.20 | 1.19 |
+| 5 % | 0.38 | 1.59 |
+| 10 % | 0.61 | 2.16 |
+| 20 % | 0.73 | 2.69 |
+
+Genotypes of the fingerprint, against the benchmark genotypes of GIAB (30x):
+
+| Sample | Sites | Right | Wrong | Left open |
+|---|---|---|---|---|
+| HG002 | 11,917 | 11,902 | 0 | 15 |
+| HG003 | 11,870 | 11,843 | 0 | 27 |
+| HG004 | 11,872 | 11,851 | 2 | 19 |
+
+Foreign DNA in the public 30x files of the seven GIAB samples, which were sequenced together. The
+real share comes from the known genotypes of the other six, without allele frequencies. DNA of
+relatives shows less, because they share alleles with the sample (HG003 and HG004 are the parents
+of HG002, HG006 and HG007 those of HG005); the visible share is what the same bases look like if
+they came from an unrelated person:
+
+| Sample | Real share | Visible share | Found |
+|---|---|---|---|
+| HG001 | 0.89 % | 0.85 % | 0.91 % |
+| HG002 | 0.81 % | 0.62 % | 0.65 % |
+| HG003 | 0.93 % | 0.76 % | 0.80 % |
+| HG004 | 0.83 % | 0.69 % | 0.72 % |
+| HG005 | 0.92 % | 0.92 % | 0.92 % |
+| HG006 | 0.52 % | 0.39 % | 0.48 % |
+| HG007 | 0.53 % | 0.44 % | 0.56 % |
 
 ## As a library
 

@@ -24,6 +24,16 @@
 - Foreign DNA from a person of another ancestry is no longer overestimated: both persons get an
   ancestry of their own (`QC_WGS_FOREIGN_ANCESTRY=0`: one for both, as before). The result names
   the ancestry of the foreign DNA when the reads show it clearly (`mit_zwei_herkuenften`).
+- Foreign DNA and genotypes, measured on the seven GIAB samples (`qc-wgs-validate giab`):
+  - Both reads of a pair at a site are one molecule and count once; if they disagree, neither counts
+    (`QC_WGS_FRAGMENT_BASES=0`: every read on its own).
+  - Bases of a third allele are no read errors. They made the error rate three times too high, and
+    with it the foreign share too low (`QC_WGS_THIRD_ALLELE=0`: as before).
+  - A genotype is given only where the reads are clear; before, fixed limits made 17 of 35,665
+    genotypes of HG002, HG003 and HG004 wrong, now 2 (`QC_WGS_GENOTYPE=0`: as before).
+  - 8 sites whose bases fit no genotype in eleven people no longer count (`QC_WGS_ALL_SITES=1`).
+- Repeated reads are estimated from up to 400,000 instead of 100,000 sequences: on chr20 of HG002
+  the error against a full count falls from 1.0 to 0.3 percentage points.
 - `qc-wgs-validate originals` and `tools/compare_originals.sh` put the results, time and memory of
   the replaced tools next to those of qc-wgs. `qc-wgs qc --help` shows the usage.
 - Workflow figure `docs/ablauf.html` (English) and `docs/ablauf.de.html` (German); start files for
