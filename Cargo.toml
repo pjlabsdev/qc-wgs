@@ -26,7 +26,9 @@ required-features = ["program"]
 default = ["program"]
 # files, report and command line; without it the crate only counts raw BAM records and FASTQ reads
 # and has no dependencies (Genome 4 uses it that way inside fq2bam)
-program = ["dep:gc-io", "dep:flate2", "dep:serde_json"]
+program = ["facts", "dep:gc-io", "dep:flate2"]
+# the counts as the JSON of genome.bamqc.v1; needs only serde_json
+facts = ["dep:serde_json"]
 
 [dependencies]
 # BGZF, BAM, BAI and CRAM (pure Rust, no htslib)

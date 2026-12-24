@@ -306,18 +306,19 @@ impl ReadCounter {
                 hit |= ((*a == TEL[0][0]) & (*b == TEL[0][1])) as u8 | ((*a == TEL[1][0]) & (*b == TEL[1][1])) as u8;
             }
             if n >= ADAPTER_LEN {
-                const STARTS: [[u8; 3]; ADAPTERS.len()] = {
-                    let mut t = [[0; 3]; ADAPTERS.len()];
+                // acht der zwölf Basen reichen: zufällig passt das bei gut einem von 100 Reads
+                const STARTS: [[u8; 2]; ADAPTERS.len()] = {
+                    let mut t = [[0; 2]; ADAPTERS.len()];
                     let mut i = 0;
                     while i < t.len() {
-                        t[i] = [four(ADAPTERS[i].1, 0), four(ADAPTERS[i].1, 4), four(ADAPTERS[i].1, 8)];
+                        t[i] = [four(ADAPTERS[i].1, 0), four(ADAPTERS[i].1, 4)];
                         i += 1;
                     }
                     t
                 };
-                for ((a, b), c) in f.iter().zip(&f[4..]).zip(&f[8..]) {
+                for (a, b) in f.iter().zip(&f[4..]) {
                     for s in &STARTS {
-                        hit |= ((*a == s[0]) & (*b == s[1]) & (*c == s[2])) as u8;
+                        hit |= ((*a == s[0]) & (*b == s[1])) as u8;
                     }
                 }
             }

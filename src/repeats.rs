@@ -150,13 +150,12 @@ impl Repeats {
         }
         let t = self.tiles.entry(at).or_default();
         t.reads += 1;
-        for (i, q) in qual.enumerate() {
-            if i == t.cycles.len() {
-                t.cycles.push((0, 0));
-            }
-            t.cycles[i].0 += q as u64;
-            t.cycles[i].1 += 1;
+        for c in &mut t.cycles {
+            let Some(q) = qual.next() else { return };
+            c.0 += q as u64;
+            c.1 += 1;
         }
+        t.cycles.extend(qual.map(|q| (q as u64, 1)));
     }
 
     fn shrink_sample(&mut self) {

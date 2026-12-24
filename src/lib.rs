@@ -10,6 +10,8 @@
 //! - [`fingerprint`]: alleles at common SNVs: fingerprint, ancestry, foreign DNA
 //! - [`relate`]: compare samples, like Somalier
 //!
+//! With the feature `facts` (needs `serde_json`) comes [`facts`]: the counts as the JSON of
+//! genome.bamqc.v1, e.g. [`facts::fingerprint_json`] and [`facts::readqc_json`].
 //! With the feature `program` (default) come files, reports and the command line.
 
 pub mod depth;
@@ -34,7 +36,7 @@ pub mod html;
 pub mod mcp;
 #[cfg(feature = "program")]
 pub mod mosdepth;
-#[cfg(feature = "program")]
+#[cfg(feature = "facts")]
 pub mod facts;
 #[cfg(feature = "program")]
 pub mod report;

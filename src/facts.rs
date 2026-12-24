@@ -353,7 +353,7 @@ fn ratings_json(m: &crate::readqc::MateQc, repeats: &Value, tiles: &Value) -> Va
 }
 
 /// Lesequalität je Read eines Paars (FastQC-Teile und Telomere), siehe `crate::readqc`.
-fn readqc_json(r: &crate::ReadQc) -> Value {
+pub fn readqc_json(r: &crate::ReadQc) -> Value {
     use crate::readqc::{ADAPTERS, MAX_CYCLE, MAX_QUAL, TEL_K};
     let mates: Vec<Value> = r
         .mates
@@ -495,7 +495,7 @@ fn last_event<'a>(events: &'a [Value], code: &str) -> Option<&'a Value> {
 
 /// Abdeckung der Autosomen je Fragment: wo sich die beiden Reads eines Paars überlappen, zählt das
 /// Fragment einmal (wie mosdepth).
-fn fragments_json(qc: &BamQc, d: &crate::depth::Depth) -> Value {
+pub fn fragments_json(qc: &BamQc, d: &crate::depth::Depth) -> Value {
     let mut hist = vec![0u64; crate::qc::MAX_DEPTH + 1];
     let (mut bases, mut length) = (0u64, 0u64);
     for (c, q) in d.contigs.iter().zip(&qc.contigs) {

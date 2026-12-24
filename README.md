@@ -75,6 +75,9 @@ dependencies:
 qc-wgs = { git = "https://github.com/pjlabsdev/qc-wgs", rev = "...", default-features = false }
 ```
 
+The feature `facts` adds the counts as the JSON of genome.bamqc.v1 (`qc_wgs::facts::fingerprint_json`,
+`readqc_json`, `fragments_json`) and needs only `serde_json`.
+
 ## License
 
 MIT. The site table was made from gnomAD v4.1.

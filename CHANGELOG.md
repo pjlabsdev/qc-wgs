@@ -27,4 +27,5 @@
 - Workflow figure `docs/ablauf.html` (English) and `docs/ablauf.de.html` (German); start files for
   macOS, Linux and Windows; packages for a release.
 - The counting code comes from Genome 4 (gc-bam) and is now kept here. Without the feature
-  `program` the crate has no dependencies.
+  `program` the crate has no dependencies; the feature `facts` gives the counts as JSON and needs
+  only `serde_json`.
