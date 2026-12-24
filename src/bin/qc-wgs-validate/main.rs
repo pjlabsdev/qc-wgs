@@ -190,12 +190,195 @@ fn thousand_genomes(dir: &str, ped: &str, out: &str) -> Res<()> {
     Ok(())
 }
 
+/// Records of one person over the sites, with a hash of the read name for each.
+struct Reads {
+    name: String,
+    contigs: Vec<(String, u64)>,
+    records: Vec<Vec<u8>>,
+}
+
+fn reads(path: &str) -> Res<Reads> {
+    let p = std::path::Path::new(path);
+    let mut r = gc_io::bam::Reader::open(p, 2).map_err(|e| format!("{path}: {e}"))?;
+    let contigs = r.header.refs.iter().map(|(n, l)| (n.clone(), *l as u64)).collect();
+    let (mut rec, mut records) = (Vec::new(), Vec::new());
+    while r.read_record(&mut rec).map_err(|e| format!("{path}: {e}"))? {
+        records.push(rec.clone());
+    }
+    let name = p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok(Reads { name, contigs, records })
+}
+
+/// Alleles from a share of the read pairs; `round` draws other pairs.
+fn drawn(r: &Reads, share: f64, round: u8) -> Fingerprint {
+    let names: Vec<String> = r.contigs.iter().map(|c| c.0.clone()).collect();
+    let mut f = Fingerprint::builtin_for(&names, Build::Grch38);
+    let mut name = Vec::new();
+    for rec in &r.records {
+        name.clear();
+        name.extend_from_slice(&rec[32..31 + rec[8] as usize]);
+        name.push(round);
+        if (qc_wgs::repeats::name_hash(&name) as f64) < share * 2f64.powi(64) {
+            f.push(rec);
+        }
+    }
+    f
+}
+
+fn autosomal_bases(f: &Fingerprint) -> f64 {
+    f.sites.iter().zip(&f.counts).filter(|(s, _)| qc_wgs::fingerprint::is_autosome(&s.contig)).map(|(_, c)| c.depth() as f64).sum()
+}
+
+const SHARES: [f64; 9] = [0.0, 0.0025, 0.005, 0.01, 0.02, 0.03, 0.05, 0.1, 0.2];
+const ROUNDS: u8 = 5;
+
+/// Real reads of two persons mixed in known shares: is the foreign share found? The truth is the
+/// share of bases at the sites that really came from the second person.
+fn mixtures(paths: &[&str], out: &str) -> Res<()> {
+    let people: Vec<Reads> = paths.iter().map(|p| reads(p)).collect::<Res<_>>()?;
+    if people.iter().any(|p| p.contigs != people[0].contigs) {
+        return Err("the files have different contigs".into());
+    }
+    let depth: Vec<f64> = people.iter().map(|p| autosomal_bases(&drawn(p, 1.0, 0))).collect();
+    let mut jobs = Vec::new();
+    for own in 0..people.len() {
+        for foreign in (0..people.len()).filter(|f| *f != own) {
+            for share in SHARES {
+                for round in 0..ROUNDS {
+                    jobs.push((own, foreign, share, round));
+                }
+            }
+        }
+    }
+    let rows = parallel(jobs.len(), |i| {
+        let (own, foreign, share, round) = jobs[i];
+        // the sum of both stays at 85 % of the depth of the first person, so that every round
+        // draws other reads even without foreign DNA
+        let mut f = drawn(&people[own], 0.85 * (1.0 - share), round);
+        let g = drawn(&people[foreign], (0.85 * share * depth[own] / depth[foreign]).min(1.0), round);
+        let (a, b) = (autosomal_bases(&f), autosomal_bases(&g));
+        f.merge(&g);
+        let v = qc_wgs::facts::fingerprint_json(&f);
+        let found = v["verunreinigung"]["anteil"].as_f64().unwrap_or(f64::NAN);
+        let one = v["verunreinigung"]["an_herkunft_angepasst"]["anteil"].as_f64().unwrap_or(f64::NAN);
+        let origin = v["verunreinigung"]["mit_zwei_herkuenften"]["herkunft_fremd"].as_array().and_then(|l| {
+            let most = l.iter().max_by(|a, b| a["anteil"].as_f64().unwrap_or(0.0).total_cmp(&b["anteil"].as_f64().unwrap_or(0.0)))?;
+            most["population"].as_str().map(|s| s.to_string())
+        });
+        (own, foreign, share, round, b / (a + b), found, one, origin, v["mediantiefe"].as_u64().unwrap_or(0))
+    });
+    let mut all = String::from("person\tforeign\tplanned\tround\ttrue\tfound\tfound_one_ancestry\tforeign_ancestry\tmedian_depth\n");
+    for (own, foreign, share, round, truth, found, one, origin, d) in &rows {
+        let _ = writeln!(all, "{}\t{}\t{share}\t{round}\t{truth:.5}\t{found:.5}\t{one:.5}\t{}\t{d}", people[*own].name, people[*foreign].name, origin.as_deref().unwrap_or("-"));
+    }
+    let mut sum = String::from("planned\tmixtures\tmean_error\tlargest_error\tmean_error_one_ancestry\tlargest_error_one_ancestry\n");
+    for share in SHARES {
+        let mixed: Vec<_> = rows.iter().filter(|r| r.2 == share).collect();
+        let errors = |found: &dyn Fn(usize) -> f64| {
+            let e: Vec<f64> = (0..mixed.len()).map(|i| found(i) - mixed[i].4).collect();
+            let largest = e.iter().fold(0.0, |a: f64, b| if b.abs() > a.abs() { *b } else { a });
+            format!("{:.5}\t{largest:.5}", e.iter().sum::<f64>() / e.len() as f64)
+        };
+        let _ = writeln!(sum, "{share}\t{}\t{}\t{}", mixed.len(), errors(&|i| mixed[i].5), errors(&|i| mixed[i].6));
+    }
+    print!("{sum}");
+    let out = std::path::Path::new(out);
+    std::fs::write(out.join("mixtures_all.tsv"), all).map_err(|e| e.to_string())?;
+    std::fs::write(out.join("mixtures.tsv"), sum).map_err(|e| e.to_string())
+}
+
+/// Stretches of the reference that a record covers with a base.
+type Blocks = Vec<(usize, usize)>;
+
+fn blocks(rec: &[u8]) -> Blocks {
+    let mut at = i32::from_le_bytes(rec[4..8].try_into().unwrap()) as usize;
+    let ops = u16::from_le_bytes([rec[12], rec[13]]) as usize;
+    let from = 32 + rec[8] as usize;
+    let mut out = Vec::new();
+    for c in rec[from..from + 4 * ops].chunks(4) {
+        let c = u32::from_le_bytes(c.try_into().unwrap());
+        let n = (c >> 4) as usize;
+        match c & 15 {
+            0 | 7 | 8 => {
+                out.push((at, at + n));
+                at += n;
+            }
+            2 | 3 => at += n,
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Coverage per fragment counted the slow and plain way (one number per position, the overlap of
+/// each pair taken off again) against the file `--per-base` of qc-wgs, position by position.
+fn coverage(bam: &str, per_base: &str, out: &str) -> Res<()> {
+    let r = reads(bam)?;
+    let mut depth: HashMap<usize, Vec<i32>> = HashMap::new();
+    let mut waiting: HashMap<(usize, Vec<u8>), Blocks> = HashMap::new();
+    for rec in &r.records {
+        let flag = u16::from_le_bytes([rec[14], rec[15]]);
+        let int = |a: usize| i32::from_le_bytes(rec[a..a + 4].try_into().unwrap());
+        if flag & 0x704 != 0 || int(0) < 0 {
+            continue;
+        }
+        let tid = int(0) as usize;
+        let d = depth.entry(tid).or_insert_with(|| vec![0; r.contigs[tid].1 as usize]);
+        let b = blocks(rec);
+        let mut change = |s: usize, e: usize, by: i32| d[s..e.min(r.contigs[tid].1 as usize)].iter_mut().for_each(|x| *x += by);
+        b.iter().for_each(|&(s, e)| change(s, e, 1));
+        if flag & 0x800 != 0 || int(20) != int(0) {
+            continue;
+        }
+        let key = (tid, rec[32..31 + rec[8] as usize].to_vec());
+        match waiting.remove(&key) {
+            Some(mate) => {
+                for &(s, e) in &b {
+                    for &(s2, e2) in &mate {
+                        if s.max(s2) < e.min(e2) {
+                            change(s.max(s2), e.min(e2), -1);
+                        }
+                    }
+                }
+            }
+            None => {
+                waiting.insert(key, b);
+            }
+        }
+    }
+    let covered: usize = depth.values().map(|d| d.iter().filter(|x| **x > 0).count()).sum();
+    let (mut different, mut largest, mut positions) = (0u64, 0i32, 0u64);
+    let file = std::fs::File::open(per_base).map_err(|e| format!("{per_base}: {e}"))?;
+    for l in std::io::BufRead::lines(std::io::BufReader::new(flate2::read::MultiGzDecoder::new(file))) {
+        let l = l.map_err(|e| e.to_string())?;
+        let c: Vec<&str> = l.split('\t').collect();
+        let (s, e, n): (usize, usize, i32) = (c[1].parse().unwrap(), c[2].parse().unwrap(), c[3].parse().unwrap());
+        let tid = r.contigs.iter().position(|x| x.0 == c[0]).ok_or(format!("{} is not in the BAM", c[0]))?;
+        positions += (e - s) as u64;
+        let mut check = |x: i32, times: u64| {
+            if x != n {
+                different += times;
+                largest = largest.max((x - n).abs());
+            }
+        };
+        match depth.get(&tid) {
+            Some(d) => d[s..e].iter().for_each(|x| check(*x, 1)),
+            None => check(0, (e - s) as u64),
+        }
+    }
+    let t = format!("sample\tpositions\tcovered\tdifferent\tlargest_difference\n{}\t{positions}\t{covered}\t{different}\t{largest}\n", r.name);
+    print!("{t}");
+    std::fs::write(std::path::Path::new(out).join("coverage.tsv"), t).map_err(|e| e.to_string())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
     let r = match a[..] {
         ["thousand-genomes", dir, ped, out] => thousand_genomes(dir, ped, out),
-        _ => Err("usage:\n  qc-wgs-validate thousand-genomes GENOTYPE_FOLDER PEDIGREE.txt OUT_FOLDER".into()),
+        ["coverage", bam, per_base, out] => coverage(bam, per_base, out),
+        ["mixtures", out, ref bams @ ..] if bams.len() > 1 => mixtures(bams, out),
+        _ => Err("usage:\n  qc-wgs-validate thousand-genomes GENOTYPE_FOLDER PEDIGREE.txt OUT_FOLDER\n  qc-wgs-validate mixtures OUT_FOLDER A.bam B.bam [C.bam ...]\n  qc-wgs-validate coverage FILE.bam FILE.per-base.bed.gz OUT_FOLDER".into()),
     };
     if let Err(e) = r {
         eprintln!("{e}");

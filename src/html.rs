@@ -522,6 +522,10 @@ fn details_tab(l: &Lang, facts: &Value, part: &Value) -> String {
         ];
         if v.is_object() {
             rows.push(vec![l.t("Fremde DNA", "Foreign DNA").into(), l.pct(&v["anteil"], 2), format!("{} {}; {} {}; {} {}", l.int(&v["an_herkunft_angepasst"]["stellen"]), l.t("Stellen", "sites"), l.t("Abstand der Log-Likelihood zu 0 %", "log-likelihood distance to 0 %"), l.num(f(&v["an_herkunft_angepasst"]["log_likelihood_abstand"]), 1), l.t("Lesefehler", "read error"), l.pct(&v["lesefehler"], 3))]);
+            let most = list(&v["mit_zwei_herkuenften"]["herkunft_fremd"]).iter().max_by(|a, b| f(&a["anteil"]).total_cmp(&f(&b["anteil"])));
+            if let Some(m) = most {
+                rows.push(vec![l.t("Herkunft der fremden DNA", "Ancestry of the foreign DNA").into(), l.msg(&json!({"key": format!("pop-{}", m["population"].as_str().unwrap_or(""))})), l.t("eigene Herkunft für beide Personen erklärt die Allele deutlich besser", "an ancestry of its own for each person explains the alleles much better").into()]);
+            }
             rows.push(vec![l.t("Fremde DNA ohne Anpassung an die Herkunft", "Foreign DNA without adapting to ancestry").into(), l.pct(&v["mit_gesamtfrequenz"]["anteil"], 2), l.t("Allelfrequenzen über alle Gruppen von gnomAD", "allele frequencies over all gnomAD groups").into()]);
             let fp = &facts["fingerabdruck"];
             rows.push(vec![l.t("Fingerabdruck", "Fingerprint").into(), format!("{} / {}", l.int(&fp["autosomen"]["bestimmt"]), l.int(&fp["stellen"])), format!("{} {}; {} {}", l.t("autosomale Stellen mit Genotyp; mittlere Tiefe", "autosomal sites with a genotype; median depth"), l.int(&fp["mediantiefe"]), l.t("gemischterbig", "heterozygous"), l.pct(&fp["autosomen"]["gemischt_anteil"], 1))]);

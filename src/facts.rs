@@ -89,8 +89,14 @@ const FP_MIN_DEPTH: u32 = 10;
 /// Anteile fremder DNA als Lesefehler: 5 % wurden zu 3,6 %, 1 % zu 0.
 const FP_ERR_MIN: f64 = 1e-4;
 
+/// Gewinn an Log-Likelihood, ab dem die Schätzung mit eigener Herkunft für die fremde Person gilt
+/// und deren Herkunft genannt wird. Bei Mischungen aus zwei Menschen derselben Gruppe (HG00096,
+/// HG00097) lag er höchstens bei 15; darunter ist die Schätzung mit einer Herkunft genauer (bei
+/// 0,25 % fremder DNA im Mittel 0,03 statt 0,04 Punkte daneben).
+const FP_ORIGIN_GAIN: f64 = 20.0;
+
 /// Proben-Fingerabdruck, Herkunft und Verunreinigung, siehe `crate::fingerprint`.
-fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
+pub fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
     use crate::fingerprint::{Genotype, ancestry, contamination, is_autosome, is_x};
     let n = fp.sites.len();
     let (mut auto_called, mut auto_het, mut x_called, mut x_het) = (0u64, 0u64, 0u64, 0u64);
@@ -147,6 +153,13 @@ fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
         f.iter().zip(&weights).map(|(p, w)| p * w).sum()
     };
     let adjusted = contamination(&fp.counts, mixed_af, use_site, err, max_depth);
+    // eigene Herkunft für beide Personen (QC_WGS_FOREIGN_ANCESTRY=0: eine gemeinsame, wie bis 0.2.0)
+    let two = if std::env::var("QC_WGS_FOREIGN_ANCESTRY").is_ok_and(|v| v == "0") {
+        None
+    } else {
+        crate::fingerprint::foreign_mixture(fp, use_site, err, max_depth, &weights, &adjusted)
+    };
+    let clear = |t: &crate::fingerprint::Mixture| t.log_lik - adjusted.log_lik >= FP_ORIGIN_GAIN;
     let cont = |c: &crate::fingerprint::Contamination| {
         json!({
             "anteil": round_to(c.alpha, 5),
@@ -168,7 +181,19 @@ fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
             .map(|(p, w)| json!({ "population": p, "anteil": round_to(*w, 4) }))
             .collect::<Vec<_>>(),
         "verunreinigung": {
-            "anteil": round_to(adjusted.alpha, 5),
+            "anteil": round_to(two.as_ref().filter(|t| clear(t)).map_or(adjusted.alpha, |t| t.alpha), 5),
+            "mit_zwei_herkuenften": two.as_ref().map(|t| {
+                let gain = t.log_lik - adjusted.log_lik;
+                json!({
+                    "anteil": round_to(t.alpha, 5),
+                    "log_likelihood_gewinn": round_to(gain, 2),
+                    "herkunft_fremd": clear(t).then(|| {
+                        fp.populations.iter().zip(&t.foreign)
+                            .map(|(p, w)| json!({ "population": p, "anteil": round_to(*w, 4) }))
+                            .collect::<Vec<_>>()
+                    }),
+                })
+            }),
             "an_herkunft_angepasst": cont(&adjusted),
             "mit_gesamtfrequenz": cont(&plain),
             "lesefehler": round_to(err, 6),

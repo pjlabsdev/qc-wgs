@@ -17,5 +17,12 @@
 - Repeated reads, frequent sequences, quality per tile and ratings by the limits of FastQC. The
   sample is chosen by hashes over the whole file, so the result does not depend on the order.
 - `qc-wgs-validate` measures relatedness and ancestry on 3,202 people of the 1000 Genomes Project.
+  It also checks the coverage per fragment against plain counting of every position, and foreign
+  DNA on real reads of four people mixed in known shares.
+- Foreign DNA from a person of another ancestry is no longer overestimated: both persons get an
+  ancestry of their own (`QC_WGS_FOREIGN_ANCESTRY=0`: one for both, as before). The result names
+  the ancestry of the foreign DNA when the reads show it clearly (`mit_zwei_herkuenften`).
+- Workflow figure `docs/ablauf.html` (English) and `docs/ablauf.de.html` (German); start files for
+  macOS, Linux and Windows; packages for a release.
 - The counting code comes from Genome 4 (gc-bam) and is now kept here. Without the feature
   `program` the crate has no dependencies.

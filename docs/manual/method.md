@@ -43,7 +43,12 @@ A share `a` of foreign DNA shifts the alleles at sites where the two persons dif
 the likelihood of the counted alleles is summed over the genotypes of both persons, weighted with
 the allele frequencies; the reported share has the highest likelihood. The read error rate is
 estimated from the bases that match neither allele. The allele frequencies follow the ancestry
-estimated from the same sites, which prevents a wrong share for samples far from the average.
+estimated from the same sites, which prevents a wrong share for samples far from the average. The person the foreign DNA comes
+from gets an ancestry of its own: with one ancestry for both, foreign DNA from another group is
+overestimated (5 % became 5.8 % for a person of EUR with DNA of a person of EAS). Ancestry of both
+persons and share are improved in turn until the likelihood stays the same. This estimate is used,
+and the ancestry of the foreign DNA is given (`herkunft_fremd`), when it raises the log-likelihood
+by 20 or more; below that the estimate with one ancestry stays.
 
 ## Ancestry
 

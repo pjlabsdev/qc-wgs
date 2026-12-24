@@ -15,7 +15,7 @@ fn thousands(n: u64) -> String {
 
 #[test]
 fn numbers_come_from_the_results() {
-    let readme = include_str!("../README.md");
+    let readme = include_str!("../README.md").replace("\r\n", "\n");
     let mut n: HashMap<(&str, &str, &str), u64> = HashMap::new();
     for l in include_str!("../validation/results/thousand_genomes.tsv").lines().skip(1) {
         let c: Vec<&str> = l.split('\t').collect();
@@ -35,6 +35,15 @@ fn numbers_come_from_the_results() {
     let first: u64 = n.iter().filter(|(k, _)| k.0 == "pairs" && k.1.starts_with("none") && matches!(k.2, "parent-child" | "siblings")).map(|x| x.1).sum();
     rows.push(format!("Of {} pairs", thousands(sum("pairs", "none"))));
     rows.push(format!("related, {first} were called"));
+    let c: Vec<&str> = include_str!("../validation/results/coverage.tsv").lines().nth(1).unwrap().split('\t').collect();
+    rows.push(format!("{} of\n{} covered positions differ", c[3], thousands(c[2].parse().unwrap())));
+    for l in include_str!("../validation/results/mixtures.tsv").lines().skip(1) {
+        let c: Vec<f64> = l.split('\t').map(|v| v.parse().unwrap()).collect();
+        if matches!(c[0], 0.0025 | 0.005 | 0.02) {
+            continue; // not in the README
+        }
+        rows.push(format!("| {} % | {:.2} | {:.2} |", (c[0] * 100.0).round(), c[3].abs() * 100.0, c[5].abs() * 100.0));
+    }
     for r in rows {
         assert!(readme.contains(&r), "README lacks: {r}");
     }

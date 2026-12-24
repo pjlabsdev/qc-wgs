@@ -28,7 +28,8 @@ parts side by side.
 | [`qc-wgs relate`](docs/manual/relate.md) | same person, parent and child, siblings or unrelated |
 | [`qc-wgs mcp`](docs/manual/mcp.md) | server for Claude and other agents |
 
-The [manual](docs/manual/README.md) covers every command, file, [method](docs/manual/method.md)
+How it works: [workflow](docs/ablauf.html) ([Deutsch](docs/ablauf.de.html)). The
+[manual](docs/manual/README.md) covers every command, file, [method](docs/manual/method.md)
 and [error code](docs/manual/errors.md).
 
 ## Validation
@@ -48,6 +49,22 @@ and [error code](docs/manual/errors.md).
 
 Of 5,123,590 pairs that the pedigree does not list as related, 21 were called parent and child or
 siblings.
+
+Coverage per fragment, against plain counting of every position in regions of HG00096: 0 of
+10,017,345 covered positions differ.
+
+Foreign DNA, on real reads of four people of EUR, EAS and AFR mixed in known shares, 60 mixtures
+per share. Largest error in percentage points, with an ancestry of its own for the foreign person
+(used) and with one ancestry for both:
+
+| Foreign DNA | Largest error | With one ancestry |
+|---|---|---|
+| 0 % | 0.00 | 0.00 |
+| 1 % | 0.11 | 0.40 |
+| 3 % | 0.17 | 1.09 |
+| 5 % | 0.36 | 1.56 |
+| 10 % | 0.65 | 2.23 |
+| 20 % | 0.76 | 2.97 |
 
 ## As a library
 

@@ -182,6 +182,7 @@ pub fn file_info(p: &str) -> Value {
 pub const KNOBS: &[(&str, &str)] = &[
     ("QC_WGS_PARTS", "on (0: a BAM is read from start to end, not in parts at contig borders; same result)"),
     ("QC_WGS_READ_QUALITY", "on (0: no read quality and no telomere length)"),
+    ("QC_WGS_FOREIGN_ANCESTRY", "on (0: one ancestry for the sample and the foreign DNA)"),
     ("QC_WGS_FINGERPRINT", "on (0: no fingerprint, ancestry and foreign DNA)"),
     ("QC_WGS_TRACE", "none (subjects followed in detail: depth, contigs)"),
     ("QC_WGS_LANG", "from LANG (first language of the page PREFIX.html: de or en)"),

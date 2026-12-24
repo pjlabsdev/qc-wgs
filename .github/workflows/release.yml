@@ -1,0 +1,94 @@
+name: Release packages
+# Builds the program for macOS, Linux and Windows when a release is published and attaches one ZIP
+# per system to it. The names carry no version, so
+# https://github.com/pjlabsdev/qc-wgs/releases/latest/download/<name> always gives the newest one.
+# The site table is built into the program; no other data is packed.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the packages to (e.g. v1.1.0)"
+        required: true
+permissions:
+  contents: write
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            zip: qc-wgs-macos.zip
+          - os: ubuntu-22.04
+            zip: qc-wgs-linux-x86_64.zip
+          - os: windows-latest
+            zip: qc-wgs-windows-x86_64.zip
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: Build (macOS, universal arm64 + x86_64)
+        if: runner.os == 'macOS'
+        env:
+          QC_WGS_COMMIT: ${{ github.sha }}
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          mkdir -p pkg/qc-wgs
+          lipo -create -output pkg/qc-wgs/qc-wgs target/aarch64-apple-darwin/release/qc-wgs target/x86_64-apple-darwin/release/qc-wgs
+          cp start/qc-wgs-start.command pkg/qc-wgs/
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        env:
+          QC_WGS_COMMIT: ${{ github.sha }}
+        run: |
+          cargo build --release --locked
+          mkdir -p pkg/qc-wgs
+          cp target/release/qc-wgs pkg/qc-wgs/
+          cp start/qc-wgs-start.command pkg/qc-wgs/
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          QC_WGS_COMMIT: ${{ github.sha }}
+        run: |
+          cargo build --release --locked
+          mkdir -p pkg/qc-wgs
+          cp target/release/qc-wgs.exe pkg/qc-wgs/
+          cp start/qc-wgs-start.bat start/qc-wgs-start.ps1 pkg/qc-wgs/
+      - name: Check the program
+        shell: bash
+        run: |
+          ls pkg/qc-wgs
+          if [ -f pkg/qc-wgs/qc-wgs.exe ]; then pkg/qc-wgs/qc-wgs.exe --version; else pkg/qc-wgs/qc-wgs --version; fi
+      - name: Add documents and data
+        shell: bash
+        run: |
+          cp LICENSE CHANGELOG.md CITATION.cff pkg/qc-wgs/
+          cp start/README.txt pkg/qc-wgs/README.txt
+          chmod +x pkg/qc-wgs/qc-wgs pkg/qc-wgs/*.command pkg/qc-wgs/*.sh 2>/dev/null || true
+      - name: ZIP (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: |
+          cd pkg && zip -r -X "../${{ matrix.zip }}" qc-wgs
+          # the same as tar.gz for systems without unzip
+          tar czf "../$(basename "${{ matrix.zip }}" .zip).tar.gz" qc-wgs
+      - name: ZIP (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path pkg/qc-wgs -DestinationPath "${{ matrix.zip }}"
+      - name: Attach to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$TAG" "${{ matrix.zip }}" --clobber --repo "${{ github.repository }}"
+          if [ "${{ runner.os }}" != Windows ]; then gh release upload "$TAG" "$(basename "${{ matrix.zip }}" .zip).tar.gz" --clobber --repo "${{ github.repository }}"; fi

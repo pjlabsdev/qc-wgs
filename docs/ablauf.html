@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>qc-wgs workflow</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* PJ Labs: IBM Plex Mono 400/500, gold as the only accent, light and dark. The schema is data
+   (boxes, arrows from box to box) in #schema-data, the same as in ablauf.de.html; the script draws
+   it with the English labels, and tests/ablauf.rs checks it. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e0e0e);--ink:light-dark(#141414,#ececec);--mut:light-dark(#5f5f5f,#a3a3a3);--line:light-dark(#d6d6d6,#333);--box:light-dark(#f6f6f4,#171717);--acc:light-dark(#a88600,#d7af00);--acc-t:light-dark(#7A5A16,#D4AE5C);--accbg:light-dark(#fbf4d9,#2a2408)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "IBM Plex Mono",ui-monospace,Menlo,monospace;font-weight:400}
+b,strong,h1,h2,h3,th{font-weight:500}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:1320px;margin:0 auto}
+h1{font-size:clamp(26px,3.4vw,40px);line-height:1.1;margin:0 0 10px}
+h2{font-size:21px;line-height:1.25;margin:44px 0 12px}
+p{max-width:84ch;margin:0 0 12px}
+.lead{color:var(--mut)}
+.wide{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
+.wide svg{min-width:900px;display:block;width:100%;height:auto}
+figcaption{color:var(--mut);font-size:13px;margin-top:10px;max-width:96ch}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--mut)}td.n{text-align:right;white-space:nowrap}
+code{font-family:inherit;background:var(--box);padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+.note{border-left:3px solid var(--acc);background:var(--accbg);padding:10px 14px;margin:18px 0;max-width:96ch}
+nav{display:flex;gap:18px;flex-wrap:wrap;font-size:14px;margin-top:18px}nav a{color:var(--acc-t);text-decoration:none}
+svg text{font-family:"IBM Plex Mono",ui-monospace,monospace;fill:currentColor}
+td:first-child code{overflow-wrap:normal}
+</style>
+</head>
+<body>
+<div class="band">
+<h1>qc-wgs: the quality of a sample in one pass</h1>
+<p class="lead">What the program does, step by step. The file is read once, and every record goes to all counters. Everything runs in a single Rust program, without further tools; only a CRAM that needs its reference asks for one.</p>
+<nav><a href="#schema">Overall schema</a><a href="#lesen">Reading</a><a href="#zaehler">Counters</a><a href="#fremd">Foreign DNA</a><a href="#verwandt">Relatedness</a><a href="#ausgabe">Output</a><a href="#stand">Status</a><a href="ablauf.de.html" hreflang="de" lang="de">Deutsch</a></nav>
+
+<figure id="schema">
+<div class="wide"><svg id="svg" viewBox="0 0 1260 680" role="img" aria-label="Workflow of qc-wgs: reading, counters, evaluation and result files"></svg></div>
+<figcaption>Figure 1. At the top the built-in site table, in the middle the way of a sample, at the bottom the run log. Gold: the table, the four counters and the evaluation. A FASTQ has no places on the genome and goes to the read quality only.</figcaption>
+</figure>
+
+<script type="application/json" id="schema-data">
+{
+ "lanes": [
+  {
+   "y": 22,
+   "label": "EINGEBAUT",
+   "label_en": "BUILT IN"
+  },
+  {
+   "y": 150,
+   "label": "JE PROBE: EIN DURCHLAUF",
+   "label_en": "PER SAMPLE: ONE PASS"
+  },
+  {
+   "y": 574,
+   "label": "PROTOKOLL",
+   "label_en": "RUN LOG"
+  }
+ ],
+ "boxes": [
+  {
+   "id": "gno",
+   "x": 20,
+   "y": 44,
+   "w": 230,
+   "h": 76,
+   "kind": "in",
+   "title": "gnomAD v4.1",
+   "lines": [
+    "häufige SNVs mit",
+    "fünf Gruppen"
+   ],
+   "title_en": "gnomAD v4.1",
+   "lines_en": [
+    "common SNVs with",
+    "five group shares"
+   ]
+  },
+  {
+   "id": "tab",
+   "x": 342,
+   "y": 44,
+   "w": 388,
+   "h": 76,
+   "kind": "data",
+   "title": "Stellentabelle, eingebaut",
+   "lines": [
+    "12.721 Stellen auf GRCh38,",
+    "12.692 davon auf GRCh37"
+   ],
+   "title_en": "Site table, built in",
+   "lines_en": [
+    "12,721 sites on GRCh38,",
+    "12,692 of them on GRCh37"
+   ]
+  },
+  {
+   "id": "bam",
+   "x": 20,
+   "y": 180,
+   "w": 112,
+   "h": 60,
+   "kind": "in",
+   "title": "BAM",
+   "lines": [
+    "sortiert"
+   ],
+   "title_en": "BAM",
+   "lines_en": [
+    "sorted"
+   ]
+  },
+  {
+   "id": "crm",
+   "x": 20,
+   "y": 300,
+   "w": 112,
+   "h": 60,
+   "kind": "in",
+   "title": "CRAM",
+   "lines": [
+    "sortiert"
+   ],
+   "title_en": "CRAM",
+   "lines_en": [
+    "sorted"
+   ]
+  },
+  {
+   "id": "fq",
+   "x": 20,
+   "y": 457,
+   "w": 112,
+   "h": 60,
+   "kind": "in",
+   "title": "FASTQ",
+   "lines": [
+    "1 oder 2"
+   ],
+   "title_en": "FASTQ",
+   "lines_en": [
+    "one or two"
+   ]
+  },
+  {
+   "id": "rbam",
+   "x": 148,
+   "y": 180,
+   "w": 178,
+   "h": 83,
+   "kind": "step",
+   "title": "BAM lesen",
+   "lines": [
+    "Teile zugleich",
+    "über den Index"
+   ],
+   "title_en": "Read BAM",
+   "lines_en": [
+    "parts side by",
+    "side by the index"
+   ]
+  },
+  {
+   "id": "rcrm",
+   "x": 148,
+   "y": 300,
+   "w": 178,
+   "h": 83,
+   "kind": "step",
+   "title": "CRAM lesen",
+   "lines": [
+    "3.0 und 3.1,",
+    "mehrere Threads"
+   ],
+   "title_en": "Read CRAM",
+   "lines_en": [
+    "3.0 and 3.1,",
+    "several threads"
+   ]
+  },
+  {
+   "id": "rfq",
+   "x": 148,
+   "y": 457,
+   "w": 178,
+   "h": 83,
+   "kind": "step",
+   "title": "FASTQ lesen",
+   "lines": [
+    "auch gzip,",
+    "Aufbau geprüft"
+   ],
+   "title_en": "Read FASTQ",
+   "lines_en": [
+    "plain or gzip,",
+    "layout checked"
+   ]
+  },
+  {
+   "id": "rec",
+   "x": 342,
+   "y": 180,
+   "w": 140,
+   "h": 262,
+   "kind": "step",
+   "title": "Sätze",
+   "lines": [
+    "jeder Satz",
+    "einmal zu",
+    "jedem Zähler"
+   ],
+   "title_en": "Records",
+   "lines_en": [
+    "every record",
+    "goes once to",
+    "each counter"
+   ]
+  },
+  {
+   "id": "fp",
+   "x": 500,
+   "y": 180,
+   "w": 230,
+   "h": 90,
+   "kind": "core",
+   "title": "Fingerabdruck",
+   "lines": [
+    "beide Allele an jeder",
+    "Stelle der Tabelle"
+   ],
+   "title_en": "Fingerprint",
+   "lines_en": [
+    "both alleles at every",
+    "site of the table"
+   ]
+  },
+  {
+   "id": "cnt",
+   "x": 500,
+   "y": 285,
+   "w": 230,
+   "h": 64,
+   "kind": "core",
+   "title": "Sätze nach Art",
+   "lines": [
+    "Flags, MAPQ, Fehler"
+   ],
+   "title_en": "Records by kind",
+   "lines_en": [
+    "flags, MAPQ, errors"
+   ]
+  },
+  {
+   "id": "cov",
+   "x": 500,
+   "y": 359,
+   "w": 230,
+   "h": 83,
+   "kind": "core",
+   "title": "Abdeckung",
+   "lines": [
+    "je Read und einmal",
+    "je Fragment"
+   ],
+   "title_en": "Coverage",
+   "lines_en": [
+    "per read and once",
+    "per fragment"
+   ]
+  },
+  {
+   "id": "rq",
+   "x": 342,
+   "y": 457,
+   "w": 388,
+   "h": 83,
+   "kind": "core",
+   "title": "Lesequalität",
+   "lines": [
+    "Qualität, Basen, GC, Adapter,",
+    "Wiederholungen, Telomere, Kacheln"
+   ],
+   "title_en": "Read quality",
+   "lines_en": [
+    "quality, bases, GC, adapters, repeats,",
+    "telomere repeats, tiles"
+   ]
+  },
+  {
+   "id": "ev",
+   "x": 750,
+   "y": 180,
+   "w": 170,
+   "h": 360,
+   "kind": "core",
+   "title": "Auswerten",
+   "lines": [
+    "Herkunft und",
+    "fremde DNA aus",
+    "den Allelen;",
+    "Geschlecht aus",
+    "X und Y;",
+    "Telomerlänge;",
+    "Noten wie FastQC"
+   ],
+   "title_en": "Evaluate",
+   "lines_en": [
+    "ancestry and",
+    "foreign DNA from",
+    "the alleles;",
+    "sex from X and Y;",
+    "telomere length;",
+    "ratings by the",
+    "limits of FastQC"
+   ]
+  },
+  {
+   "id": "wr",
+   "x": 936,
+   "y": 180,
+   "w": 108,
+   "h": 360,
+   "kind": "step",
+   "title": "Schreiben",
+   "lines": [
+    "3 Dateien,",
+    "mehr auf",
+    "Wunsch"
+   ],
+   "title_en": "Write",
+   "lines_en": [
+    "3 files,",
+    "more if",
+    "asked"
+   ]
+  },
+  {
+   "id": "o1",
+   "x": 1060,
+   "y": 180,
+   "w": 180,
+   "h": 44,
+   "kind": "out",
+   "title": "PREFIX.json",
+   "lines": [],
+   "title_en": "PREFIX.json",
+   "lines_en": []
+  },
+  {
+   "id": "o2",
+   "x": 1060,
+   "y": 285,
+   "w": 180,
+   "h": 44,
+   "kind": "out",
+   "title": ".report.json",
+   "lines": [],
+   "title_en": ".report.json",
+   "lines_en": []
+  },
+  {
+   "id": "o3",
+   "x": 1060,
+   "y": 390,
+   "w": 180,
+   "h": 44,
+   "kind": "out",
+   "title": ".html (DE/EN)",
+   "lines": [],
+   "title_en": ".html (EN/DE)",
+   "lines_en": []
+  },
+  {
+   "id": "o4",
+   "x": 1060,
+   "y": 476,
+   "w": 180,
+   "h": 64,
+   "kind": "out",
+   "title": "Tiefen-Dateien",
+   "lines": [
+    "wie mosdepth"
+   ],
+   "title_en": "Coverage files",
+   "lines_en": [
+    "like mosdepth"
+   ]
+  },
+  {
+   "id": "log",
+   "x": 342,
+   "y": 600,
+   "w": 898,
+   "h": 60,
+   "kind": "out",
+   "title": "PREFIX.log.jsonl",
+   "lines": [
+    "Kopf, jeder Schritt mit Zählungen, jede Entscheidung mit Grund und Wert, Fehlercodes"
+   ],
+   "title_en": "PREFIX.log.jsonl",
+   "lines_en": [
+    "header, every step with counts, every decision with reason and value, error codes"
+   ]
+  }
+ ],
+ "arrows": [
+  {
+   "from": "gno",
+   "to": "tab",
+   "route": "h"
+  },
+  {
+   "from": "tab",
+   "to": "fp",
+   "route": "v"
+  },
+  {
+   "from": "bam",
+   "to": "rbam",
+   "route": "h"
+  },
+  {
+   "from": "crm",
+   "to": "rcrm",
+   "route": "h"
+  },
+  {
+   "from": "fq",
+   "to": "rfq",
+   "route": "h"
+  },
+  {
+   "from": "rbam",
+   "to": "rec",
+   "route": "h"
+  },
+  {
+   "from": "rcrm",
+   "to": "rec",
+   "route": "h"
+  },
+  {
+   "from": "rfq",
+   "to": "rq",
+   "route": "h"
+  },
+  {
+   "from": "rec",
+   "to": "fp",
+   "route": "h"
+  },
+  {
+   "from": "rec",
+   "to": "cnt",
+   "route": "h"
+  },
+  {
+   "from": "rec",
+   "to": "cov",
+   "route": "h"
+  },
+  {
+   "from": "rec",
+   "to": "rq",
+   "route": "v"
+  },
+  {
+   "from": "fp",
+   "to": "ev",
+   "route": "h"
+  },
+  {
+   "from": "cnt",
+   "to": "ev",
+   "route": "h"
+  },
+  {
+   "from": "cov",
+   "to": "ev",
+   "route": "h"
+  },
+  {
+   "from": "rq",
+   "to": "ev",
+   "route": "h"
+  },
+  {
+   "from": "ev",
+   "to": "wr",
+   "route": "h"
+  },
+  {
+   "from": "wr",
+   "to": "o1",
+   "route": "h"
+  },
+  {
+   "from": "wr",
+   "to": "o2",
+   "route": "h"
+  },
+  {
+   "from": "wr",
+   "to": "o3",
+   "route": "h"
+  },
+  {
+   "from": "wr",
+   "to": "o4",
+   "route": "h"
+  },
+  {
+   "from": "rq",
+   "to": "log",
+   "route": "v"
+  },
+  {
+   "from": "ev",
+   "to": "log",
+   "route": "v"
+  },
+  {
+   "from": "wr",
+   "to": "log",
+   "route": "v"
+  }
+ ]
+}
+</script>
+<script>
+// draws #schema-data with the English labels; the same routing rules as tests/ablauf.rs
+(function(){
+const en=document.documentElement.lang==='en',d=JSON.parse(document.getElementById('schema-data').textContent),s=document.getElementById('svg'),N='http://www.w3.org/2000/svg';
+const el=(t,a,p)=>{const e=document.createElementNS(N,t);for(const k in a)e.setAttribute(k,a[k]);(p||s).appendChild(e);return e};
+const defs=el('defs',{});const m=el('marker',{id:'ar',viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto'},defs);el('path',{d:'M0 0L10 5L0 10z',fill:'currentColor'},m);
+for(const l of d.lanes){const t=el('text',{x:20,y:l.y,'font-size':15,'font-weight':500,style:'fill:var(--acc)'});t.textContent=en?l.label_en:l.label;el('line',{x1:20,y1:l.y+8,x2:1240,y2:l.y+8,stroke:'currentColor','stroke-opacity':.25})}
+const B={};for(const b of d.boxes){B[b.id]=b;const gold=b.kind==='data'||b.kind==='core';
+el('rect',{x:b.x,y:b.y,width:b.w,height:b.h,rx:5,fill:'none',stroke:gold?'var(--acc)':'currentColor','stroke-width':gold?2:1.2,'stroke-dasharray':b.kind==='out'?'4 3':''}).style.stroke=gold?'var(--acc)':'';
+const t=el('text',{x:b.x+8,y:b.y+22,'font-size':15,'font-weight':500});t.textContent=en?b.title_en:b.title;
+(en?b.lines_en:b.lines).forEach((ln,i)=>{const u=el('text',{x:b.x+8,y:b.y+40+i*19,'font-size':15,opacity:.75});u.textContent=ln})}
+for(const a of d.arrows){const A=B[a.from],C=B[a.to];let x1,y1,x2,y2;
+if(a.route==='h'){const y=(Math.max(A.y,C.y)+Math.min(A.y+A.h,C.y+C.h))/2;y1=y2=y;if(C.x>=A.x+A.w){x1=A.x+A.w;x2=C.x}else{x1=A.x;x2=C.x+C.w}}
+else{const x=(Math.max(A.x,C.x)+Math.min(A.x+A.w,C.x+C.w))/2;x1=x2=x;if(C.y>=A.y+A.h){y1=A.y+A.h;y2=C.y}else{y1=A.y;y2=C.y+C.h}}
+el('line',{x1,y1,x2,y2,stroke:'currentColor','stroke-width':1.2,'marker-end':'url(#ar)'})}
+})();
+</script>
+
+<h2 id="lesen">Reading</h2>
+<table>
+<tr><th>Step in the run log</th><th>What happens</th></tr>
+<tr><td><code>count</code></td><td>A BAM with an index is cut at contig borders into parts that are read side by side (<code>QC_WGS_PARTS=0</code>: from start to end). Without a usable index it is read from start to end. A CRAM goes through the decoder of gc-io with several threads, a FASTQ is checked read by read. The numbers are the same for every way and every number of threads.</td></tr>
+<tr><td><code>evaluate</code></td><td>Shares, medians, sex, ancestry, foreign DNA and telomere length from the counts.</td></tr>
+<tr><td><code>write</code></td><td>Each file is written under a temporary name and renamed when it is complete. Report and page come from the written result only, so <code>qc-wgs report</code> makes them again byte for byte.</td></tr>
+</table>
+
+<h2 id="zaehler">Counters</h2>
+<table>
+<tr><th>Counter</th><th>What it counts</th><th>Stands for</th></tr>
+<tr><td>Records by kind</td><td>Flags, mapping quality, insert size, mismatches, inserted, deleted and clipped bases of every record.</td><td>samtools flagstat</td></tr>
+<tr><td>Coverage</td><td>Bases of records that are placed and neither secondary, failed nor duplicate; per read, and with the overlap of a pair counted once.</td><td>mosdepth</td></tr>
+<tr><td>Read quality</td><td>Quality, bases, N and GC per cycle, 7 adapter starts, repeated and frequent reads, quality per tile. A hash of sequence and name chooses the sample for repeats, so it covers the whole file and does not depend on the order.</td><td>FastQC</td></tr>
+<tr><td>Telomere repeats</td><td>Reads with at least 7 repeats of TTAGGG or CCCTAA, relative to reads with 48 to 52 % GC.</td><td>TelSeq</td></tr>
+<tr><td>Fingerprint</td><td>Both alleles at 12,721 common SNVs, from bases with quality 20 or more in reads with mapping quality 20 or more.</td><td>Somalier, VerifyBamID2</td></tr>
+</table>
+
+<h2 id="fremd">Foreign DNA and ancestry</h2>
+<p>From 10 reads on a site gets a genotype. The shares of five gnomAD groups that explain the genotypes best give the ancestry, and with it the expected allele frequency at each site. For each possible share of foreign DNA the likelihood of the counted alleles is summed over the genotypes of both persons; the share with the highest likelihood is reported. If an ancestry of its own for the foreign person explains the alleles clearly better, the share found with it is used. The read error rate comes from bases that match neither allele.</p>
+
+<h2 id="verwandt">Relatedness</h2>
+<p><code>qc-wgs relate</code> compares the genotypes of several results. Shared alleles and the number of sites where two persons are homozygous for different alleles tell the same person, parent and child, siblings, second degree and unrelated apart. Sites are named by their number in the table, so results on GRCh38 and GRCh37 can be compared.</p>
+
+<h2 id="ausgabe">Output</h2>
+<table>
+<tr><th>File</th><th>Content</th></tr>
+<tr><td><code>PREFIX.json</code></td><td>every count (schema genome.bamqc.v1, also written by <code>genome fq2bam</code>)</td></tr>
+<tr><td><code>PREFIX.report.json</code></td><td>key findings for Genome (genome.report.v1), English and German</td></tr>
+<tr><td><code>PREFIX.html</code></td><td>result page with the tabs Result and Details, English and German, without scripts</td></tr>
+<tr><td><code>PREFIX.log.jsonl</code></td><td>run log genome.log.v1</td></tr>
+<tr><td><code>PREFIX.mosdepth.*</code>, <code>.bed.gz</code></td><td>coverage files in the formats of mosdepth, only when asked for (<code>--mosdepth</code>, <code>--by</code>, <code>--thresholds</code>, <code>--per-base</code>)</td></tr>
+</table>
+
+<h2 id="stand">Validation status</h2>
+<p>Relatedness and ancestry, truth from the pedigree of the 1000 Genomes Project (<span data-v="thousand_genomes.tsv:people||:value">3,202</span> people): <span data-v="thousand_genomes.tsv:pairs|parent-child|parent-child:value">1,206</span> pairs of parent and child and <span data-v="thousand_genomes.tsv:pairs|siblings|siblings:value">5</span> pairs of siblings recognised, none missed. The largest ancestry share fits the sampled group for <span data-v="thousand_genomes.tsv:ancestry_people|EAS|eas:value">585</span> people of EAS, <span data-v="thousand_genomes.tsv:ancestry_people|EUR|nfe:value">633</span> of EUR, <span data-v="thousand_genomes.tsv:ancestry_people|SAS|sas:value">601</span> of SAS and <span data-v="thousand_genomes.tsv:ancestry_people|AFR|afr:value">891</span> of AFR; <span data-v="thousand_genomes.tsv:ancestry_people|AFR|amr:value">2</span> of AFR come closest to another group.</p>
+<p>Foreign DNA, truth from real reads of four persons mixed in known shares (<span data-v="mixtures.tsv:0.01:mixtures">60</span> mixtures per share): the largest error is <span data-v="mixtures.tsv:0:largest_error%">0.00</span> points without foreign DNA, <span data-v="mixtures.tsv:0.01:largest_error%">0.11</span> points at 1 %, <span data-v="mixtures.tsv:0.05:largest_error%">0.36</span> points at 5 % and <span data-v="mixtures.tsv:0.2:largest_error%">0.76</span> points at 20 %.</p>
+<p>Coverage per fragment, truth from plain counting of every position: <span data-v="coverage.tsv:HG00096_regions:different">0</span> of <span data-v="coverage.tsv:HG00096_regions:covered">10,017,345</span> covered positions differ (regions of HG00096).</p>
+<div class="note">All measured numbers on this page come from <code>validation/results</code>, written by <code>qc-wgs-validate</code>; a test compares them. The comparison with the original tools on whole genomes is still open.</div>
+</div>
+</body>
+</html>
