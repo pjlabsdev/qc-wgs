@@ -131,7 +131,11 @@ pub fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
     let weights = ancestry(fp, FP_MIN_DEPTH, 200);
     // Stellen mit mehr als der doppelten Mediantiefe fallen weg (Kopienzahl, Wiederholungen).
     let max_depth = (2 * median).max(FP_MIN_DEPTH);
-    let use_site = |i: usize| is_autosome(&fp.sites[i].contig);
+    // Ein drittes Allel ist kein Lesefehler: Es machte die Fehlerrate dreimal zu hoch, und jeder
+    // Lesefehler zu viel im Modell fehlt beim fremden Anteil (QC_WGS_THIRD_ALLELE=0: wie bis 0.2.0).
+    let keep_third = std::env::var("QC_WGS_THIRD_ALLELE").is_ok_and(|v| v == "0");
+    let third = |i: usize| !keep_third && fp.counts[i].third_allele();
+    let use_site = |i: usize| is_autosome(&fp.sites[i].contig) && !third(i);
     let (mut other, mut all) = (0u64, 0u64);
     for (i, c) in fp.counts.iter().enumerate() {
         if use_site(i) && c.depth() <= max_depth {
@@ -168,7 +172,7 @@ pub fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
         })
     };
     json!({
-        "verfahren": "Allele an festen gnomAD-v4.1-Stellen (MAPQ ab 20, Basenqualität ab 20, ohne Duplikate); Genotyp wie Somalier, fremde DNA wie VerifyBamID (FREEMIX), Herkunft als überwachte Mischung",
+        "verfahren": "Allele an festen gnomAD-v4.1-Stellen (MAPQ ab 20, Basenqualität ab 20, ohne Duplikate, je Fragment einmal); Genotyp nur bei eindeutiger Zählung, fremde DNA wie VerifyBamID (FREEMIX), Herkunft als überwachte Mischung",
         "quelle": "gnomAD v4.1 Genome (CC0): häufige SNVs außerhalb von Wiederholungen und Segmentduplikationen",
         "stellen": n,
         "mindesttiefe": FP_MIN_DEPTH,

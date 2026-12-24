@@ -17,7 +17,7 @@ or needed.
 
 FastQC follows the first 100,000 different sequences of a file. In a sorted BAM these all come
 from one place. qc-wgs spreads its sample over the whole file: a hash of the sequence decides which
-sequences are followed (up to 100,000 per read of a pair, with all their occurrences), and a hash
+sequences are followed (up to 400,000 per read of a pair, with all their occurrences), and a hash
 of the read name which reads are searched for frequent sequences (up to 200,000). The result does
 not depend on the order of the reads. Sequences are compared by their first 50 bases, reads with N
 there are left out. A sequence is called frequent from 0.1 % of the reads on. Files with fewer
@@ -32,7 +32,13 @@ warning on read lengths or GC content is common for whole genomes.
 ## Fingerprint
 
 At each site the bases of both alleles are counted from reads that are placed, not duplicates, not
-secondary and well mapped. From 10 reads on, the site gets a genotype. The table was made for
+secondary and well mapped. Where both reads of a pair cover the site they are one molecule and count
+once; if they disagree, neither counts (`QC_WGS_FRAGMENT_BASES=0`: every read on its own). From 10
+bases on, the site gets a genotype if the counts are at least 100 times more likely under it than
+under any other (1 % other bases at a homozygous site), so 3 of 26 bases stay open instead of being
+called homozygous (`QC_WGS_GENOTYPE=0`: fixed limits). A site with a third allele stays open too. 8
+sites of the table never count, because their bases fit no genotype in seven GIAB samples and four
+other people (`QC_WGS_ALL_SITES=1`: they do). The table was made for
 GRCh38; for GRCh37 the same sites were lifted with the chain of Ensembl, 12,692 of them with one
 place on GRCh37. Sites are named by their number in the table, so files of both assemblies can be
 compared.
@@ -42,13 +48,18 @@ compared.
 A share `a` of foreign DNA shifts the alleles at sites where the two persons differ. For each `a`
 the likelihood of the counted alleles is summed over the genotypes of both persons, weighted with
 the allele frequencies; the reported share has the highest likelihood. The read error rate is
-estimated from the bases that match neither allele. The allele frequencies follow the ancestry
+estimated from the bases that match neither allele; sites where the person carries a third allele
+are left out, or its bases would pass for errors (`QC_WGS_THIRD_ALLELE=0`: they stay). The allele frequencies follow the ancestry
 estimated from the same sites, which prevents a wrong share for samples far from the average. The person the foreign DNA comes
 from gets an ancestry of its own: with one ancestry for both, foreign DNA from another group is
 overestimated (5 % became 5.8 % for a person of EUR with DNA of a person of EAS). Ancestry of both
 persons and share are improved in turn until the likelihood stays the same. This estimate is used,
 and the ancestry of the foreign DNA is given (`herkunft_fremd`), when it raises the log-likelihood
 by 20 or more; below that the estimate with one ancestry stays.
+
+A share of relatives comes out too low, because they carry many of the same alleles. In samples that
+were sequenced together a share below 1 % is common and need not come from the laboratory: reads can
+be assigned to the wrong sample of the same run.
 
 ## Ancestry
 

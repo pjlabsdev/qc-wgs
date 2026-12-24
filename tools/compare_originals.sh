@@ -66,10 +66,13 @@ measure "$REGION" fastqc 1 "$P/part_fastqc.zip" "$FASTQC" --nogroup --extract -t
 # TelSeq needs hours for a genome, so it gets one pair of twenty
 S=$OUT/sample
 mkdir -p "$S"
-[ "$TELSEQ" = - ] || [ -s "$S/sample.bam" ] || "$SAMTOOLS" view -@ "$THREADS" -s 7.05 -b -o "$S/sample.bam" "$BAM"
+[ "$TELSEQ" = - ] || [ -s "$S/sample.bam" ] || "$SAMTOOLS" view -@ "$THREADS" -F 0x900 -s 7.05 -b -o "$S/sample.bam" "$BAM"
 if [ "$TELSEQ" != - ]; then
+  # without -r TelSeq expects 100 bases and drops reads with more than 16 repeats, which are the ones
+  # that lie wholly in a telomere; -u: all read groups together
+  READ=$("$SAMTOOLS" view "$S/sample.bam" 2> /dev/null | awk 'NR<=1000&&length($10)>n{n=length($10)} NR==1000{exit} END{print n}')
   measure sample qc-wgs 1 "$S/qc.json" "$QC" qc --bam "$S/sample.bam" --out "$S/qc" --threads 1
-  measure sample telseq 1 "$S/telseq.tsv" "$TELSEQ" -o "$S/telseq.tsv" "$S/sample.bam"
+  measure sample telseq 1 "$S/telseq.tsv" "$TELSEQ" -u -r "$READ" -o "$S/telseq.tsv" "$S/sample.bam"
 fi
 
 echo "== genome"

@@ -6,12 +6,15 @@
 //! reads and sequences are looked at, so the sample is spread over the whole file and the result
 //! is the same for every order, every number of threads and for FASTQ and BAM.
 use crate::readqc::ADAPTERS;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::BuildHasherDefault;
 
 /// Bases from the start of a read that are compared (as FastQC does with reads over 75 bases).
 pub const PREFIX: usize = 50;
-/// Different sequences whose occurrences are counted, at most.
-pub const MAX_SEQUENCES: usize = 100_000;
+/// Different sequences whose occurrences are counted, at most. On chr20 of HG002 (8.3 million
+/// reads per mate, 85.93 % remain by a full count) 100,000 gave 86.90 %, a deviation expected from
+/// so few of the sequences that occur ten times and more.
+pub const MAX_SEQUENCES: usize = 400_000;
 /// Reads in the sample for frequent sequences, at most.
 pub const MAX_SAMPLE: usize = 200_000;
 /// From this share of the reads on a sequence is called frequent (FastQC: 0.1 %).
@@ -45,6 +48,23 @@ pub fn name_hash(name: &[u8]) -> u64 {
 
 fn key_hash(k: u128) -> u64 {
     mix((k as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ mix((k >> 64) as u64 ^ 0x5bd1_e995))
+}
+
+/// [`key_hash`] for the table of sequences. All its keys start with the same bits, which the
+/// table uses to tell entries apart, so the halves are swapped.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct KeyHash(u64);
+
+impl std::hash::Hasher for KeyHash {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("only u128 keys")
+    }
+    fn write_u128(&mut self, k: u128) {
+        self.0 = key_hash(k).rotate_left(32);
+    }
 }
 
 /// The first bases of a read as a number: two bits each, the length above them. `None` with an N.
@@ -92,7 +112,7 @@ pub struct Repeats {
     /// reads looked at (without N in the first bases)
     pub reads: u64,
     /// sequences whose hash starts with `seq_level` zero bits, with all their occurrences
-    pub sequences: BTreeMap<u128, u64>,
+    pub sequences: HashMap<u128, u64, BuildHasherDefault<KeyHash>>,
     pub seq_level: u32,
     /// reads whose name hash starts with `sample_level` zero bits
     pub sample: Vec<(u64, u128)>,
@@ -298,14 +318,14 @@ mod tests {
         assert_eq!(tile(b"V350012345L1C001R0010000001"), None);
     }
 
-    /// 600,000 reads: half of the reads single, a fifth twice, a tenth ten times, 5 % one
+    /// 900,000 reads: half of the reads single, a fifth twice, a tenth ten times, 5 % one
     /// sequence, the rest 4 times. The estimate comes close, in every order and split.
     #[test]
     fn levels_from_a_sample() {
         let mut rnd = random(88172645463325252);
         let mut reads: Vec<Vec<u8>> = Vec::new();
-        for (share, times) in [(0.5, 1), (0.2, 2), (0.15, 4), (0.1, 10), (0.05, 30_000)] {
-            for _ in 0..(share * 600_000.0) as usize / times {
+        for (share, times) in [(0.5, 1), (0.2, 2), (0.15, 4), (0.1, 10), (0.05, 45_000)] {
+            for _ in 0..(share * 900_000.0) as usize / times {
                 let s: Vec<u8> = (0..60).map(|_| rnd(4) as u8).collect();
                 reads.extend(std::iter::repeat_n(s, times));
             }

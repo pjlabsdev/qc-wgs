@@ -61,7 +61,12 @@ pub const MIN_MAPQ: u8 = 20;
 /// Mindest-Basenqualität (wie Somalier: 20).
 pub const MIN_BASEQ: u8 = 20;
 
+/// Ab so vielen wartenden Basen werden die entfernt, an denen die Datei schon vorbei ist.
+const TIDY: usize = 1 << 14;
+
+const PAIRED: u16 = 0x1;
 const UNMAPPED: u16 = 0x4;
+const MATE_UNMAPPED: u16 = 0x8;
 const SECONDARY: u16 = 0x100;
 const QC_FAIL: u16 = 0x200;
 const DUPLICATE: u16 = 0x400;
@@ -101,7 +106,36 @@ pub struct Fingerprint {
     by_tid: Vec<(usize, usize)>,
     /// Je Contig-Nummer: erste Stelle, die noch vor uns liegen kann.
     cursor: Vec<usize>,
+    /// Basen des ersten Reads eines Paars an Stellen, die auch der zweite abdecken kann.
+    waiting: std::collections::HashMap<(u64, usize), Base>,
+    /// Größe von `waiting`, ab der Vergangenes entfernt wird.
+    tidy_at: usize,
+    /// Je Fragment nur eine Base je Stelle.
+    per_fragment: bool,
 }
+
+/// Gezählte Base eines wartenden Reads: Ref, Alt oder eine andere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Base {
+    Reference,
+    Alt,
+    Other,
+}
+
+/// Stellen der Tabelle, an denen die Basen zu keinem Genotyp passen, weil Reads von anderswo
+/// dazukommen oder fehlen: auffällig bei den sieben GIAB-Proben und noch einmal bei vier anderen
+/// Personen aus dem 1000-Genomes-Projekt, oder (chr5) bei allen elf halb und halb, obwohl die
+/// GIAB-Genotypen reinerbig sind. Sie zählen nicht (`QC_WGS_ALL_SITES=1`: doch).
+const UNRELIABLE: [(&str, u64); 8] = [
+    ("chr1", 32500567),
+    ("chr3", 96005134),
+    ("chr3", 184503076),
+    ("chr5", 4003255),
+    ("chr10", 125502786),
+    ("chr12", 40504943),
+    ("chr18", 77507582),
+    ("chr22", 24003209),
+];
 
 /// 4-Bit-Code der BAM zu Base.
 const BASES: &[u8; 16] = b"=ACMGRSVTWYHKDBN";
@@ -163,6 +197,11 @@ impl Fingerprint {
     /// Fingerabdruck beider Genome dieselben Plätze hat.
     pub fn builtin_for(contigs: &[String], build: Build) -> Self {
         let (mut sites, pops) = Self::parse(PANEL).expect("mitgelieferte Tabelle ist gültig");
+        let unreliable: Vec<usize> = if std::env::var("QC_WGS_ALL_SITES").is_ok_and(|v| v == "1") {
+            Vec::new()
+        } else {
+            (0..sites.len()).filter(|&i| UNRELIABLE.contains(&(sites[i].contig.as_str(), sites[i].pos + 1))).collect()
+        };
         if build == Build::Grch37 {
             let lifted: std::collections::HashMap<(&str, u64), (&str, u64, &str)> = PANEL_GRCH37
                 .lines()
@@ -185,6 +224,10 @@ impl Fingerprint {
                     None => s.pos = u64::MAX,
                 }
             }
+        }
+        // wie die nicht übertragbaren: hinter dem Ende jedes Contigs, mit ihrem Platz in der Liste
+        for i in unreliable {
+            sites[i].pos = u64::MAX;
         }
         Self::new(sites, pops, contigs)
     }
@@ -239,6 +282,9 @@ impl Fingerprint {
             populations,
             by_tid,
             cursor,
+            waiting: Default::default(),
+            tidy_at: TIDY,
+            per_fragment: !std::env::var("QC_WGS_FRAGMENT_BASES").is_ok_and(|v| v == "0"),
         }
     }
 
@@ -252,6 +298,10 @@ impl Fingerprint {
     }
 
     /// Zählt einen rohen Datensatz (ohne Längenfeld). Die Sätze müssen nach Ort sortiert kommen.
+    ///
+    /// Überlappen sich die beiden Reads eines Paars an einer Stelle, ist das dasselbe Molekül
+    /// und zählt einmal; widersprechen sie sich, ist eine der beiden Basen ein Lesefehler, und
+    /// keine zählt (`QC_WGS_FRAGMENT_BASES=0`: jeder Read zählt für sich, wie bis 0.2.0).
     pub fn push(&mut self, rec: &[u8]) {
         if rec.len() < 32 {
             return;
@@ -288,6 +338,16 @@ impl Fingerprint {
         if qual_at + l_seq > rec.len() {
             return;
         }
+        let mate_tid = i32::from_le_bytes([rec[20], rec[21], rec[22], rec[23]]);
+        let mate_pos = i32::from_le_bytes([rec[24], rec[25], rec[26], rec[27]]) as i64;
+        let paired = self.per_fragment && flag & PAIRED != 0 && flag & MATE_UNMAPPED == 0 && mate_tid == tid && l_name > 0;
+        // Der Partner kann dieselbe Stelle nur abdecken, wenn er nicht dahinter beginnt.
+        let mut name = None;
+        if self.waiting.len() > self.tidy_at {
+            let from = k;
+            self.waiting.retain(|(_, site), _| *site >= from);
+            self.tidy_at = (2 * self.waiting.len()).max(TIDY);
+        }
         let (mut ref_at, mut query_at) = (pos, 0usize);
         for c in 0..n_cigar {
             let o = cigar_at + 4 * c;
@@ -308,13 +368,30 @@ impl Fingerprint {
                                     byte & 0xf
                                 };
                                 let base = BASES[code as usize];
-                                let n = &mut self.counts[k];
-                                if base == s.reference {
-                                    n.reference += 1;
+                                let base = if base == s.reference {
+                                    Base::Reference
                                 } else if base == s.alt {
-                                    n.alt += 1;
+                                    Base::Alt
                                 } else {
-                                    n.other += 1;
+                                    Base::Other
+                                };
+                                let n = &mut self.counts[k];
+                                let first = if paired && mate_pos <= s.pos as i64 {
+                                    let name = *name.get_or_insert_with(|| crate::repeats::name_hash(&rec[32..31 + l_name]));
+                                    match self.waiting.remove(&(name, k)) {
+                                        None if mate_pos >= pos as i64 => {
+                                            self.waiting.insert((name, k), base);
+                                            None
+                                        }
+                                        first => first,
+                                    }
+                                } else {
+                                    None
+                                };
+                                match first {
+                                    None => *n.of(base) += 1,
+                                    Some(first) if first == base => {}
+                                    Some(first) => *n.of(first) -= 1,
                                 }
                             }
                         }
@@ -338,8 +415,13 @@ impl Fingerprint {
     }
 }
 
-/// Genotyp einer Stelle aus dem Anteil der Alt-Basen, wie Somalier: unter 0,15 Ref, 0,2 bis
-/// 0,8 gemischt, über 0,85 Alt; dazwischen oder unter `min_depth` unbekannt.
+/// Genotyp einer Stelle. Bestimmt wird er nur, wenn die Zählung unter ihm mindestens
+/// [`CLEAR`]-mal wahrscheinlicher ist als unter jedem anderen; sonst, unter `min_depth` oder bei
+/// einem dritten Allel bleibt er unbekannt.
+///
+/// Bis 0.2.0 galten feste Anteile (unter 0,15 Ref, 0,2 bis 0,8 gemischt, über 0,85 Alt;
+/// `QC_WGS_GENOTYPE=0`). Damit wurden aus 3 von 26 Basen sicher Ref/Ref, obwohl die Person
+/// gemischt ist, und ein drittes Allel blieb unbemerkt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Genotype {
     HomRef,
@@ -348,15 +430,50 @@ pub enum Genotype {
     Unknown,
 }
 
+/// So viele Basen zeigen an einer reinerbigen Stelle das andere Allel (Lesefehler, wenig fremde DNA).
+const ODD: f64 = 0.01;
+/// So viel wahrscheinlicher als jeder andere muss ein Genotyp sein.
+const CLEAR: f64 = 100.0;
+
+fn shares_only() -> bool {
+    static OLD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OLD.get_or_init(|| std::env::var("QC_WGS_GENOTYPE").is_ok_and(|v| v == "0"))
+}
+
 impl Counts {
+    fn of(&mut self, base: Base) -> &mut u32 {
+        match base {
+            Base::Reference => &mut self.reference,
+            Base::Alt => &mut self.alt,
+            Base::Other => &mut self.other,
+        }
+    }
+
     pub fn depth(&self) -> u32 {
         self.reference + self.alt
+    }
+
+    /// Trägt die Person hier ein Allel, das die Tabelle nicht kennt? Bei HG002 sind das 12 von
+    /// 12.358 Stellen; ihre Basen sind keine Lesefehler.
+    pub fn third_allele(&self) -> bool {
+        self.other > 2 && 10 * self.other > self.depth() + self.other
     }
 
     pub fn genotype(&self, min_depth: u32) -> Genotype {
         let d = self.depth();
         if d < min_depth {
             return Genotype::Unknown;
+        }
+        if !shares_only() {
+            if self.third_allele() {
+                return Genotype::Unknown;
+            }
+            let (r, a) = (self.reference as f64, self.alt as f64);
+            let (right, wrong) = ((1.0 - ODD).ln(), ODD.ln());
+            let fits = [r * right + a * wrong, (r + a) * 0.5f64.ln(), r * wrong + a * right];
+            let of = [Genotype::HomRef, Genotype::Het, Genotype::HomAlt];
+            let clear = |i: usize| (0..3).all(|j| i == j || fits[i] - fits[j] >= CLEAR.ln());
+            return (0..3).find(|&i| clear(i)).map_or(Genotype::Unknown, |i| of[i]);
         }
         let ab = self.alt as f64 / d as f64;
         if ab < 0.15 {
@@ -707,6 +824,66 @@ mod tests {
         let (sites, pops) = Fingerprint::parse(text).unwrap();
         assert_eq!(pops, vec!["afr", "nfe"]);
         Fingerprint::new(sites, pops, &["1".to_string()])
+    }
+
+    /// Ein Read eines Paars mit seinem Partner auf demselben Contig.
+    fn mate(name: u8, pos: i32, mate_pos: i32, qual: u8, seq: &[u8]) -> Vec<u8> {
+        let mut r = record(0, pos, 0x1, 60, &[(seq.len() as u32, 0)], seq);
+        r[20..24].copy_from_slice(&0i32.to_le_bytes());
+        r[24..28].copy_from_slice(&mate_pos.to_le_bytes());
+        r[32] = name;
+        let n = r.len();
+        r[n - seq.len()..].fill(qual);
+        r
+    }
+
+    #[test]
+    fn a_fragment_counts_once_per_site() {
+        let count = |reads: &[Vec<u8>]| {
+            let mut f = fp();
+            reads.iter().for_each(|r| f.push(r));
+            let c = f.counts[1];
+            (c.reference, c.alt, c.other)
+        };
+        // Stelle 5 (C/T): beide Reads sehen T
+        assert_eq!(count(&[mate(b'a', 0, 2, 30, b"AAAAATAA"), mate(b'a', 2, 0, 30, b"AAATAA")]), (0, 1, 0));
+        // gleicher Beginn
+        assert_eq!(count(&[mate(b'a', 2, 2, 30, b"AAATAA"), mate(b'a', 2, 2, 30, b"AAATAA")]), (0, 1, 0));
+        // sie widersprechen sich: keine zählt
+        assert_eq!(count(&[mate(b'a', 0, 2, 30, b"AAAAATAA"), mate(b'a', 2, 0, 30, b"AAACAA")]), (0, 0, 0));
+        // schlechte Qualität im ersten: der zweite zählt
+        assert_eq!(count(&[mate(b'a', 0, 2, 5, b"AAAAATAA"), mate(b'a', 2, 0, 30, b"AAACAA")]), (1, 0, 0));
+        // der zweite beginnt hinter der Stelle
+        assert_eq!(count(&[mate(b'a', 0, 7, 30, b"AAAAATAA"), mate(b'a', 7, 0, 30, b"AAACAA")]), (0, 1, 0));
+        // zwei Fragmente
+        assert_eq!(count(&[mate(b'a', 0, 2, 30, b"AAAAATAA"), mate(b'b', 0, 2, 30, b"AAAAACAA"), mate(b'b', 2, 0, 30, b"AAACAA"), mate(b'a', 2, 0, 30, b"AAATAA")]), (1, 1, 0));
+    }
+
+    /// Zählungen von HG002 bis HG004 mit dem Genotyp aus dem GIAB-Vergleichssatz: Mit festen
+    /// Anteilen wurden die ersten beiden sicher und falsch reinerbig.
+    #[test]
+    fn genotype_only_where_the_reads_are_clear() {
+        let g = |reference, alt, other| Counts { reference, alt, other }.genotype(10);
+        assert_eq!(g(23, 3, 0), Genotype::Unknown);
+        assert_eq!(g(16, 2, 0), Genotype::Unknown);
+        assert_eq!(g(28, 1, 0), Genotype::HomRef);
+        assert_eq!(g(0, 10, 0), Genotype::HomAlt);
+        assert_eq!(g(17, 11, 0), Genotype::Het);
+        assert_eq!(g(9, 0, 0), Genotype::Unknown);
+        // drittes Allel: 0/18/16 ist nicht Alt/Alt
+        assert_eq!(g(0, 18, 16), Genotype::Unknown);
+        assert_eq!(g(0, 30, 2), Genotype::HomAlt);
+    }
+
+    #[test]
+    fn unreliable_sites_stay_without_genotype() {
+        let (sites, _) = Fingerprint::parse(PANEL).unwrap();
+        for (contig, pos) in UNRELIABLE {
+            assert!(sites.iter().any(|s| s.contig == contig && s.pos + 1 == pos), "{contig}:{pos}");
+        }
+        let f = Fingerprint::builtin(&["chr5".to_string()]);
+        assert!(f.sites.iter().all(|s| s.pos + 1 != 4_003_255 || s.contig != "chr5"));
+        assert_eq!(f.sites.len(), sites.len());
     }
 
     #[test]
