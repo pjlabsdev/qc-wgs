@@ -102,6 +102,7 @@ impl Setup {
             thresholds: opt.thresholds.clone(),
             per_base: opt.per_base,
             min_mapq: opt.min_mapq,
+            proper_only: std::env::var("QC_WGS_OVERLAP").is_ok_and(|v| v == "proper"),
         };
         plan.regions.sort_by_key(|r| (r.tid, r.start, r.end));
         let names: Vec<String> = contigs.iter().map(|c| c.0.clone()).collect();

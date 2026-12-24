@@ -22,6 +22,8 @@ qc-wgs qc --fastq R1.fq.gz [--fastq2 R2.fq.gz] --out PREFIX [--threads N]
 
 These options write the files of mosdepth, for programs that read them ([output](output.md)).
 Coverage is counted per fragment: where the two reads of a pair overlap, the fragment counts once.
+mosdepth does that only for pairs flagged as proper; qc-wgs does it for every pair on one contig.
+The result names how many bases that is (`fragmente.davon_nicht_richtiges_paar`); `QC_WGS_OVERLAP=proper` counts them as mosdepth does.
 
 | Option | Effect |
 |---|---|

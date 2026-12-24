@@ -20,8 +20,8 @@ measure() {
   local part=$1 name=$2 threads=$3 result=$4 log rc
   shift 4
   [ "$1" = - ] && return
-  [ -s "$result" ] && grep -q "^$part	$name	" "$TIMES" && return
   log=$OUT/log/$part-$name.txt
+  { [ -s "$result" ] || [ "$result" = "$log.out" ]; } && grep -q "^$part	$name	" "$TIMES" && return
   echo "$(date +%H:%M:%S) $part $name"
   if [ "$(uname)" = Darwin ]; then /usr/bin/time -l "$@" > "$log.out" 2> "$log"; else /usr/bin/time -v "$@" > "$log.out" 2> "$log"; fi
   rc=$?
@@ -47,24 +47,35 @@ SITES=$OUT/sites.vcf
 } > "$SITES"
 
 measure genome qc-wgs "$THREADS" "$OUT/qc.json" "$QC" qc --bam "$BAM" --out "$OUT/qc" --threads "$THREADS" --mosdepth --per-base
+QC_WGS_OVERLAP=proper QC_WGS_READ_QUALITY=0 QC_WGS_FINGERPRINT=0 measure genome qc-wgs-coverage "$THREADS" "$OUT/proper.json" "$QC" qc --bam "$BAM" --out "$OUT/proper" --threads "$THREADS" --mosdepth --per-base
 measure genome mosdepth "$THREADS" "$OUT/mosdepth.per-base.bed.gz" "$MOSDEPTH" -t "$THREADS" "$OUT/mosdepth" "$BAM"
 measure genome verifybamid2 "$THREADS" "$OUT/vb2.selfSM" "$VERIFYBAMID" --SVDPrefix "${VB_PANEL:-}" --Reference "$REF" --BamFile "$BAM" --Output "$OUT/vb2" --NumThread "$THREADS"
 measure genome somalier 1 "$OUT/log/genome-somalier.txt.out" "$SOMALIER" extract -d "$OUT/somalier" --sites "$SITES" -f "$REF" "$BAM"
 [ "$SOMALIER" = - ] || "$SOMALIER" relate -o "$OUT/somalier" "$OUT"/somalier/*.somalier > "$OUT/log/relate.txt" 2>&1
 measure genome flagstat "$THREADS" "$OUT/log/genome-flagstat.txt.out" "$SAMTOOLS" flagstat -@ $((THREADS - 1)) "$BAM"
 [ -s "$OUT/log/genome-flagstat.txt.out" ] && cp "$OUT/log/genome-flagstat.txt.out" "$OUT/flagstat.txt"
-measure genome telseq 1 "$OUT/telseq.tsv" "$TELSEQ" -o "$OUT/telseq.tsv" "$BAM"
 
-# FastQC uses one thread for each file, so it gets one contig
+# FastQC uses one thread for each file, so it gets one contig; it would also count supplementary
+# alignments as reads, so these are left out
 P=$OUT/part
-[ -s "$P/part.bam" ] || "$SAMTOOLS" view -@ "$THREADS" -b -o "$P/part.bam" "$BAM" "$REGION"
+[ -s "$P/part.bam" ] || "$SAMTOOLS" view -@ "$THREADS" -F 0x900 -b -o "$P/part.bam" "$BAM" "$REGION"
 measure "$REGION" qc-wgs 1 "$P/qc.json" "$QC" qc --bam "$P/part.bam" --out "$P/qc" --threads 1
-measure "$REGION" fastqc 1 "$P/part_fastqc.zip" "$FASTQC" --nogroup --extract -t 1 -o "$P" "$P/part.bam"
+measure "$REGION" fastqc 1 "$P/part_fastqc.zip" "$FASTQC" --nogroup --extract -t 1 --outdir "$P" "$P/part.bam"
 [ -d "$P/part_fastqc" ] && cp "$P/part_fastqc/fastqc_data.txt" "$P/fastqc_data.txt"
+
+# TelSeq needs hours for a genome, so it gets one pair of twenty
+S=$OUT/sample
+mkdir -p "$S"
+[ "$TELSEQ" = - ] || [ -s "$S/sample.bam" ] || "$SAMTOOLS" view -@ "$THREADS" -s 7.05 -b -o "$S/sample.bam" "$BAM"
+if [ "$TELSEQ" != - ]; then
+  measure sample qc-wgs 1 "$S/qc.json" "$QC" qc --bam "$S/sample.bam" --out "$S/qc" --threads 1
+  measure sample telseq 1 "$S/telseq.tsv" "$TELSEQ" -o "$S/telseq.tsv" "$S/sample.bam"
+fi
 
 echo "== genome"
 "$VALIDATE" originals "$OUT" "$OUT"
 echo "== $REGION"
 "$VALIDATE" originals "$P" "$P"
+[ -s "$S/telseq.tsv" ] && echo "== one pair of twenty" && "$VALIDATE" originals "$S" "$S"
 echo "== times"
 cat "$TIMES"

@@ -13,8 +13,12 @@ use std::collections::HashMap;
 const UNMAPPED: u16 = 0x4;
 const EXCLUDE: u16 = 0x4 | 0x100 | 0x200 | 0x400;
 const PAIRED: u16 = 0x1;
+const PROPER: u16 = 0x2;
 const MATE_UNMAPPED: u16 = 0x8;
 const SUPPLEMENTARY: u16 = 0x800;
+
+/// Largest depth with a field of its own.
+pub const DEEPEST: usize = 400_000;
 
 const RING: u64 = 1 << 22;
 const MASK: u64 = RING - 1;
@@ -39,6 +43,8 @@ pub struct Plan {
     pub per_base: bool,
     /// Smallest MAPQ that counts (mosdepth --mapq).
     pub min_mapq: u8,
+    /// Take the overlap off only for pairs flagged as proper, as mosdepth does.
+    pub proper_only: bool,
 }
 
 /// Result per region.
@@ -56,14 +62,17 @@ pub struct ContigDepth {
     pub bases: u64,
     pub min: u32,
     pub max: u32,
-    /// Positions per depth, the last field holds everything from `MAX_DEPTH` on.
+    /// Positions per depth, as long as the largest depth needs. From [`DEEPEST`] on they count at
+    /// `DEEPEST - 10`, as in mosdepth.
     pub hist: Vec<u64>,
     /// false: no record was seen on the contig
     pub seen: bool,
 }
 
-/// Runs of equal depth on one contig: (start, end, depth).
-pub type Runs = Vec<(u32, u32, u32)>;
+/// Run of equal depth: (start, end, depth).
+pub type Run = (u32, u32, u32);
+/// All runs of one contig.
+pub type Runs = Vec<Run>;
 
 type Blocks = [(u32, u32); 4];
 
@@ -106,6 +115,8 @@ pub struct Depth {
     purge_at: usize,
     /// bases taken off because both reads of a pair cover them
     pub overlap_bases: u64,
+    /// of these, in pairs that are not flagged as proper: mosdepth counts them twice
+    pub overlap_not_proper: u64,
     /// index of the first region that may still be open on the current contig
     open: usize,
     blocks: Vec<(u32, u32)>,
@@ -147,6 +158,7 @@ impl Depth {
             waiting: HashMap::default(),
             purge_at: 1 << 16,
             overlap_bases: 0,
+            overlap_not_proper: 0,
             open: 0,
             blocks: Vec::new(),
         }
@@ -220,7 +232,7 @@ impl Depth {
         // Overlap of the pair: the first read waits, the second takes the common part off.
         let mate = i32_at(20);
         let mate_pos = i32_at(24) as i64;
-        if flag & PAIRED != 0 && flag & (MATE_UNMAPPED | SUPPLEMENTARY) == 0 && mate == tid && !blocks.is_empty() {
+        if flag & PAIRED != 0 && flag & (MATE_UNMAPPED | SUPPLEMENTARY) == 0 && mate == tid && !blocks.is_empty() && (flag & PROPER != 0 || !self.plan.proper_only) {
             let end = blocks[blocks.len() - 1].1;
             let p = pos as i64;
             if mate_pos <= p {
@@ -238,6 +250,7 @@ impl Depth {
                     }
                     for (a, b) in cut {
                         self.overlap_bases += (b - a) as u64;
+                        self.overlap_not_proper += if flag & PROPER == 0 { (b - a) as u64 } else { 0 };
                         self.add(a, b, -1, length);
                     }
                 } else if mate_pos == p {
@@ -316,7 +329,11 @@ impl Depth {
     fn run(&mut self, t: usize, start: u64, end: u64, d: u32) {
         let n = end - start;
         let c = &mut self.contigs[t];
-        c.hist[(d as usize).min(MAX_DEPTH)] += n;
+        let at = if d as usize > DEEPEST { DEEPEST - 10 } else { d as usize };
+        if at >= c.hist.len() {
+            c.hist.resize(at + at / 8 + 1, 0);
+        }
+        c.hist[at] += n;
         c.bases += d as u64 * n;
         c.min = c.min.min(d);
         c.max = c.max.max(d);
@@ -389,6 +406,7 @@ impl Depth {
             }
         }
         self.overlap_bases += o.overlap_bases;
+        self.overlap_not_proper += o.overlap_not_proper;
     }
 }
 
@@ -416,6 +434,22 @@ mod tests {
             r.extend(((n << 4) | op).to_le_bytes());
         }
         r
+    }
+
+    /// More than `MAX_DEPTH` reads on one place, and a pair not flagged as proper.
+    #[test]
+    fn deep_places_and_pairs_as_in_mosdepth() {
+        for (proper_only, both) in [(false, 2501), (true, 2502)] {
+            let mut d = Depth::new(vec![1000], Arc::new(Plan { proper_only, ..Default::default() }));
+            for i in 0..2500 {
+                d.push(&rec(&format!("r{i}"), 0, 100, 0, &[(0, 50)], -1));
+            }
+            d.push(&rec("pair", 0, 100, 0x41, &[(0, 50)], 110));
+            d.push(&rec("pair", 0, 110, 0x81, &[(0, 40)], 100));
+            d.finish();
+            let c = &d.contigs[0];
+            assert_eq!((c.max, c.hist[2501], c.hist.iter().sum::<u64>()), (both, if proper_only { 10 } else { 50 }, 1000));
+        }
     }
 
     /// Random pairs with gaps against a plain array that marks every fragment once.
@@ -468,7 +502,7 @@ mod tests {
             Region { tid: 0, start: 100, end: 4999, name: None },
             Region { tid: 2, start: 4000, end: 9000, name: None },
         ];
-        let plan = Arc::new(Plan { regions: regions.clone(), thresholds: vec![1, 20], per_base: true, min_mapq: 0 });
+        let plan = Arc::new(Plan { regions: regions.clone(), thresholds: vec![1, 20], per_base: true, ..Default::default() });
         let mut d = Depth::new(vec![len as u64; 3], plan.clone());
         for r in &recs {
             d.push(&r.2);
@@ -482,6 +516,7 @@ mod tests {
             assert_eq!(got, want[t], "contig {t}");
             assert_eq!(d.contigs[t].hist.iter().sum::<u64>(), len as u64);
             assert_eq!(d.contigs[t].max, *want[t].iter().max().unwrap());
+            assert!(d.overlap_not_proper == d.overlap_bases && d.overlap_bases > 0);
         }
         for (r, g) in regions.iter().zip(&d.regions) {
             let w = &want[r.tid][r.start as usize..(r.end as usize).min(len)];

@@ -502,8 +502,8 @@ pub fn fragments_json(qc: &BamQc, d: &crate::depth::Depth) -> Value {
         if q.autosome {
             bases += c.bases;
             length += c.length;
-            for (a, b) in hist.iter_mut().zip(&c.hist) {
-                *a += b;
+            for (d, n) in c.hist.iter().enumerate() {
+                hist[d.min(crate::qc::MAX_DEPTH)] += n;
             }
         }
     }
@@ -514,6 +514,7 @@ pub fn fragments_json(qc: &BamQc, d: &crate::depth::Depth) -> Value {
         "median": s.median,
         "anteil_ab": { "1": at_least(1), "10": at_least(10), "20": at_least(20), "30": at_least(30) },
         "ueberlappende_basen": d.overlap_bases,
+        "davon_nicht_richtiges_paar": d.overlap_not_proper,
     })
 }
 
@@ -627,7 +628,7 @@ pub fn facts(
             .map(|c| c.bases as f64 / c.length as f64)
     };
     // Ohne Abdeckung der Autosomen gibt es keine Bezugsgröße und keine Deutung.
-    let ratio = |v: f64| (auto_mean > 0.0).then(|| v / auto_mean);
+    let ratio = |v: f64| (auto_mean > 0.0).then_some(v / auto_mean);
     let x = mean_of("X").and_then(ratio);
     let y = mean_of("Y").and_then(ratio);
     let sex = match (x, y) {

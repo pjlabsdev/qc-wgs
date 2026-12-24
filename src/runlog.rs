@@ -181,6 +181,7 @@ pub fn file_info(p: &str) -> Value {
 /// every switch the program reads, with its default; the header lists them all and which are set
 pub const KNOBS: &[(&str, &str)] = &[
     ("QC_WGS_PARTS", "on (0: a BAM is read from start to end, not in parts at contig borders; same result)"),
+    ("QC_WGS_OVERLAP", "all pairs (proper: overlap taken off only for pairs flagged as proper, as mosdepth does)"),
     ("QC_WGS_READ_QUALITY", "on (0: no read quality and no telomere length)"),
     ("QC_WGS_FOREIGN_ANCESTRY", "on (0: one ancestry for the sample and the foreign DNA)"),
     ("QC_WGS_FINGERPRINT", "on (0: no fingerprint, ancestry and foreign DNA)"),
