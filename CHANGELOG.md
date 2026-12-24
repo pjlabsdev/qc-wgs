@@ -22,6 +22,8 @@
 - Foreign DNA from a person of another ancestry is no longer overestimated: both persons get an
   ancestry of their own (`QC_WGS_FOREIGN_ANCESTRY=0`: one for both, as before). The result names
   the ancestry of the foreign DNA when the reads show it clearly (`mit_zwei_herkuenften`).
+- `qc-wgs-validate originals` and `tools/compare_originals.sh` put the results, time and memory of
+  the replaced tools next to those of qc-wgs. `qc-wgs qc --help` shows the usage.
 - Workflow figure `docs/ablauf.html` (English) and `docs/ablauf.de.html` (German); start files for
   macOS, Linux and Windows; packages for a release.
 - The counting code comes from Genome 4 (gc-bam) and is now kept here. Without the feature

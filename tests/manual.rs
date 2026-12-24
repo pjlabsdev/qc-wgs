@@ -24,6 +24,8 @@ fn every_link_resolves() {
 fn every_command_and_option_is_documented() {
     let o = std::process::Command::new(env!("CARGO_BIN_EXE_qc-wgs")).arg("--help").output().unwrap();
     let usage = String::from_utf8_lossy(&o.stdout).to_string();
+    let of_command = std::process::Command::new(env!("CARGO_BIN_EXE_qc-wgs")).args(["qc", "--help"]).output().unwrap();
+    assert!(of_command.status.success() && of_command.stdout == o.stdout, "qc --help");
     let manual: String = pages().into_iter().map(|p| p.1).collect();
     let mut commands = 0;
     for w in usage.lines().filter_map(|l| l.strip_prefix("  qc-wgs ")).filter_map(|l| l.split_whitespace().next()) {

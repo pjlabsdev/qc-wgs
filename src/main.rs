@@ -389,7 +389,9 @@ fn main() {
     errors::install_panic_hook();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
+    let help = |x: &String| matches!(x.as_str(), "--help" | "-h");
     match args.first().map(|s| s.as_str()) {
+        Some(_) if rest.iter().any(help) => println!("qc-wgs {}{USAGE}", env!("CARGO_PKG_VERSION")),
         Some("--version" | "-V") => println!("qc-wgs {} ({})", env!("CARGO_PKG_VERSION"), commit()),
         Some("--help" | "-h" | "help") => println!("qc-wgs {}{USAGE}", env!("CARGO_PKG_VERSION")),
         Some("qc") => qc(rest),
