@@ -187,6 +187,7 @@ pub const KNOBS: &[(&str, &str)] = &[
     ("QC_WGS_FRAGMENT_BASES", "on (0: both reads of a pair count at a site)"),
     ("QC_WGS_THIRD_ALLELE", "on (0: a third allele is not looked for)"),
     ("QC_WGS_ANCESTRY", "on (0: ancestry only from finished genotypes)"),
+    ("QC_WGS_SEX", "on (0: sex from the mean coverage of X and Y)"),
     ("QC_WGS_GENOTYPE", "on (0: genotypes by fixed limits of the allele share)"),
     ("QC_WGS_ALL_SITES", "off (1: the unreliable sites of the table count too)"),
     ("QC_WGS_FINGERPRINT", "on (0: no fingerprint, ancestry and foreign DNA)"),

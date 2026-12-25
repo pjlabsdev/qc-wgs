@@ -638,15 +638,16 @@ pub fn facts(
             .filter(|c| c.length > 0)
             .map(|c| c.bases as f64 / c.length as f64)
     };
-    // Ohne Abdeckung der Autosomen gibt es keine Bezugsgröße und keine Deutung.
+    // Mittlere Abdeckung (Kennzahl) und übliche Abdeckung (daraus die Deutung), siehe `crate::sex`.
     let ratio = |v: f64| (auto_mean > 0.0).then_some(v / auto_mean);
     let x = mean_of("X").and_then(ratio);
     let y = mean_of("Y").and_then(ratio);
-    let sex = match (x, y) {
-        (Some(x), Some(y)) if x < 0.75 && y > 0.2 => "XY",
-        (Some(x), Some(y)) if x > 0.8 && y < 0.05 => "XX",
-        (Some(_), Some(_)) => "unklar",
-        _ => "unbekannt",
+    let bins_of = |name: &str| qc.contigs.iter().find(|c| c.name == name || c.name == format!("chr{name}")).map(|c| &c.bins[..]);
+    let usual = bins_of("X").zip(bins_of("Y")).and_then(|(x, y)| crate::sex::ratios(qc.contigs.iter().filter(|c| c.autosome).map(|c| &c.bins[..]), x, y));
+    let sex = if std::env::var("QC_WGS_SEX").is_ok_and(|v| v == "0") {
+        x.zip(y).map_or("unbekannt", |(x, y)| crate::sex::call_by_mean(x, y))
+    } else {
+        usual.map_or("unbekannt", crate::sex::call)
     };
     let contigs: Vec<Value> = qc
         .contigs
@@ -794,7 +795,7 @@ pub fn facts(
             },
             "fach_basen": crate::qc::BIN,
             "schwellen": crate::qc::DEPTH_STEPS,
-            "geschlecht": { "x_zu_autosomen": x, "y_zu_autosomen": y, "deutung": sex },
+            "geschlecht": { "x_zu_autosomen": x, "y_zu_autosomen": y, "x_ueblich": usual.map(|u| u.x), "y_ueblich": usual.map(|u| u.y), "deutung": sex },
             "gekuerzte_stuecke": qc.clipped_blocks,
             "contigs": contigs,
         },

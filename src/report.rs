@@ -36,7 +36,7 @@ const MSG: &[(&str, &str, &str)] = &[
     ("duplicates-none", "In der Datei ist kein Duplikat markiert; vermutlich wurden sie nie gesucht", "No duplicate is marked in the file; they were probably never searched for"),
     ("sex", "Die Abdeckung von X und Y passt zu { $sex } (X { $x }, Y { $y } im Verhältnis zu den Autosomen)", "The coverage of X and Y fits { $sex } (X { $x }, Y { $y } relative to the autosomes)"),
     ("sex-unclear", "Die Abdeckung von X und Y passt weder zu XX noch zu XY (X { $x }, Y { $y } im Verhältnis zu den Autosomen)", "The coverage of X and Y fits neither XX nor XY (X { $x }, Y { $y } relative to the autosomes)"),
-    ("sex-none", "Geschlechtschromosomen nicht bestimmbar: keine Abdeckung der Autosomen", "Sex chromosomes cannot be determined: no coverage of the autosomes"),
+    ("sex-none", "Geschlechtschromosomen nicht bestimmbar: Die Reads decken die Autosomen nicht oder nur in Ausschnitten ab", "Sex chromosomes cannot be determined: the reads cover the autosomes not at all or only in parts"),
     ("foreign", "Geschätzter Anteil fremder DNA: { $share } % ({ $sites } Stellen)", "Estimated share of foreign DNA: { $share } % ({ $sites } sites)"),
     ("foreign-range", "Geschätzter Anteil fremder DNA: { $share } % (wahrscheinlich { $from } bis { $to } %; { $sites } Stellen)", "Estimated share of foreign DNA: { $share } % (probably { $from } to { $to } %; { $sites } sites)"),
     ("foreign-none", "Fremde DNA nicht bestimmbar: zu wenige Stellen mit genug Reads ({ $sites })", "Foreign DNA cannot be determined: too few sites with enough reads ({ $sites })"),
@@ -186,8 +186,9 @@ pub fn build(f: &Value, o: &Origin) -> Value {
             add("duplicates", tx("duplicates-none", json!({})), "none", "saetze.bestanden");
         }
         let sex = &f["abdeckung"]["geschlecht"];
-        let ratio = |k: &str| sex[k].as_f64().map(|v| json!(round(v, 2))).unwrap_or(json!("-"));
-        let args = json!({"sex": sex["deutung"], "x": ratio("x_zu_autosomen"), "y": ratio("y_zu_autosomen")});
+        // results from before the usual coverage have only the mean
+        let ratio = |k: &str, mean: &str| sex[k].as_f64().or(sex[mean].as_f64()).map(|v| json!(round(v, 2))).unwrap_or(json!("-"));
+        let args = json!({"sex": sex["deutung"], "x": ratio("x_ueblich", "x_zu_autosomen"), "y": ratio("y_ueblich", "y_zu_autosomen")});
         match sex["deutung"].as_str() {
             Some("XX" | "XY") => add("sex", tx("sex", args), "certain", "abdeckung.geschlecht"),
             Some("unklar") => add("sex", tx("sex-unclear", args), "partial", "abdeckung.geschlecht"),

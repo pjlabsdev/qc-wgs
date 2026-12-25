@@ -36,6 +36,10 @@
     all groups counted alike, and at 2x the foreign share was up to 47 percentage points off, now 2.3
     (`QC_WGS_ANCESTRY=0`: as before).
   - The result gives a 95 % range of the foreign share (`bereich`), also in the report and on the page.
+- Sex comes from the usual instead of the mean coverage of X and Y (`QC_WGS_SEX=0`: as before). Repeats
+  on Y draw reads in women too, so on GRCh38 the sex of 1,270 of 1,270 women was unclear, now of 25 whose
+  coverage of X does not fit. Files with only parts of the genome no longer get a sex. Checked on 5,006
+  files of 2,504 people (`qc-wgs-validate sex`): none with the wrong sex.
 - `validation/results/originals.tsv`: comparison with the replaced tools on HG002 at 30x.
 - Repeated reads are estimated from up to 400,000 instead of 100,000 sequences: on chr20 of HG002
   the error against a full count falls from 1.0 to 0.3 percentage points.

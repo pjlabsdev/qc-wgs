@@ -73,5 +73,11 @@ groups, not a statement on descent.
 
 ## Sex
 
-Coverage of X and Y relative to the autosomes: XX with X near 1 and Y near 0, XY with both near
-0.5. Everything else is reported as unclear.
+Coverage of X and Y relative to the autosomes, each as the usual coverage of its stretches of 100 kb:
+the median, for Y the upper quartile, since more than half of Y is unknown sequence in the reference.
+XX is X from 0.85 to 1.15 with Y up to 0.05, XY is X from 0.4 to 0.65 with Y from 0.35 to 0.65.
+Everything else is reported as unclear, for example a missing or additional X or Y. The mean of Y does
+not serve: repeats draw reads there in women too, about 9 % of the autosomes on GRCh38.
+
+If the median of the autosomes is below half their mean, the file holds only parts of the genome, and no
+sex is given. `QC_WGS_SEX=0` uses the means as before.

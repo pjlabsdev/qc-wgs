@@ -140,3 +140,19 @@ cargo run --release --bin qc-wgs-validate -- thinned validation/results giab/HG0
 `thinned.tsv` compares the share with the mean of the same person at the largest depth and counts how often
 the range (`bereich`) contains it. Without mixing it does in 323 of 330 files, with 5 % of another
 person in 298 of 330: at a few x the ancestry of the second person is not yet clear.
+
+## Sex chromosomes
+
+`sex` counts the reads per 100 kb from the indexes of the files of the 1000 Genomes Project (a CRAI
+names the slices, a BAI the place in the file for every 16,384 positions) and gives them to the same
+rule as the program. The truth is the sex in the pedigree.
+
+```
+python3 tools/fetch_indexes.py indexes
+cargo run --release --bin qc-wgs-validate -- sex indexes PEDIGREE.txt validation/results
+```
+
+`sex.tsv` counts the results, also for the rule from the mean coverage used before; `sex_all.tsv` has
+every file. None of 5,006 files gets the wrong sex. 57 files of 35 people stay unclear; 22 of these people do so in both
+of their files, made years apart, so the reason lies in the DNA. The DNA comes from cell lines,
+which can lose an X or a Y. The limits were set on these files.
