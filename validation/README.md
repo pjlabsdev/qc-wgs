@@ -152,7 +152,8 @@ python3 tools/fetch_indexes.py indexes
 cargo run --release --bin qc-wgs-validate -- sex indexes PEDIGREE.txt validation/results
 ```
 
-`sex.tsv` counts the results, also for the rule from the mean coverage used before; `sex_all.tsv` has
+`sex.tsv` counts the results, also for the rule from the mean coverage used before (an index counts
+duplicates too, so means of Y are higher here than in the program: 0.09 against 0.06 for HG00097); `sex_all.tsv` has
 every file. None of 5,006 files gets the wrong sex. 57 files of 35 people stay unclear; 22 of these people do so in both
 of their files, made years apart, so the reason lies in the DNA. The DNA comes from cell lines,
 which can lose an X or a Y. The limits were set on these files.
