@@ -57,6 +57,9 @@ persons and share are improved in turn until the likelihood stays the same. This
 and the ancestry of the foreign DNA is given (`herkunft_fremd`), when it raises the log-likelihood
 by 20 or more; below that the estimate with one ancestry stays.
 
+The 95 % range covers chance in the counted bases. Below about 5x it is wide, and a statement on foreign
+DNA is marked as uncertain below 10x.
+
 A share of relatives comes out too low, because they carry many of the same alleles. In samples that
 were sequenced together a share below 1 % is common and need not come from the laboratory: reads can
 be assigned to the wrong sample of the same run.
@@ -64,7 +67,8 @@ be assigned to the wrong sample of the same run.
 ## Ancestry
 
 The shares of five gnomAD groups (`afr`, `amr`, `eas`, `nfe`, `sas`) that explain the genotypes
-best, from an expectation-maximisation over all autosomal sites. It is a similarity to these
+best, from an expectation-maximisation over all autosomal sites. Each site counts with the likelihoods of its
+three genotypes given the bases, so sites with one or two reads contribute too (`QC_WGS_ANCESTRY=0`: finished genotypes only). It is a similarity to these
 groups, not a statement on descent.
 
 ## Sex

@@ -63,8 +63,8 @@ per share. Largest error in percentage points, with an ancestry of its own for t
 | 1 % | 0.11 | 0.53 |
 | 3 % | 0.20 | 1.19 |
 | 5 % | 0.38 | 1.59 |
-| 10 % | 0.61 | 2.16 |
-| 20 % | 0.73 | 2.69 |
+| 10 % | 0.62 | 2.16 |
+| 20 % | 0.73 | 2.79 |
 
 Genotypes of the fingerprint, against the benchmark genotypes of GIAB (30x):
 
@@ -89,6 +89,35 @@ they came from an unrelated person:
 | HG005 | 0.92 % | 0.92 % | 0.92 % |
 | HG006 | 0.52 % | 0.39 % | 0.48 % |
 | HG007 | 0.53 % | 0.44 % | 0.56 % |
+
+The same files and the four people above with fewer and fewer reads: largest difference from the share
+at full depth in percentage points, and how often the 95 % range of the result contains that share:
+
+| Mean depth | Largest difference | Range holds |
+|---|---|---|
+| 27.7x | 0.03 | 55 of 55 |
+| 9.2x | 0.42 | 54 of 55 |
+| 4.6x | 0.62 | 51 of 55 |
+| 2.1x | 0.97 | 54 of 55 |
+| 1.2x | 1.27 | 55 of 55 |
+| 0.6x | 4.80 | 54 of 55 |
+
+### Next to the tools it replaces
+
+HG002 at 30x (BAM of 42 GB, Mac with M5, read from one external disk, 4 threads; qc-wgs and mosdepth
+three runs, the others one; FastQC on chr20, TelSeq on one pair of twenty, one thread each):
+
+| Tool | Result | qc-wgs | Tool time | qc-wgs time |
+|---|---|---|---|---|
+| samtools 1.23.1 flagstat | 7 counts | all equal | 108 s | in the same pass |
+| mosdepth 0.3.14 | mean 28.67x | 28.67x | 236 to 241 s | 187 to 249 s for everything |
+| VerifyBamID2 2.0.3 | 0.58 % foreign | 0.65 % | 179 s | in the same pass |
+| Somalier 0.3.2 | 11,494 genotypes | 12,315 | 15 s | in the same pass |
+| FastQC 0.13.0 | adapters, qualities, bases | equal; GC per read and repeats differ | 56 s | 7 s |
+| TelSeq 0.0.2 | 3.789 kb | 3.788 kb | 339 s | 19 s |
+
+Where results differ, the [validation](validation/README.md#where-the-results-differ) says why and who
+is right.
 
 ## As a library
 

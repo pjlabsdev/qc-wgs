@@ -38,6 +38,7 @@ const MSG: &[(&str, &str, &str)] = &[
     ("sex-unclear", "Die Abdeckung von X und Y passt weder zu XX noch zu XY (X { $x }, Y { $y } im Verhältnis zu den Autosomen)", "The coverage of X and Y fits neither XX nor XY (X { $x }, Y { $y } relative to the autosomes)"),
     ("sex-none", "Geschlechtschromosomen nicht bestimmbar: keine Abdeckung der Autosomen", "Sex chromosomes cannot be determined: no coverage of the autosomes"),
     ("foreign", "Geschätzter Anteil fremder DNA: { $share } % ({ $sites } Stellen)", "Estimated share of foreign DNA: { $share } % ({ $sites } sites)"),
+    ("foreign-range", "Geschätzter Anteil fremder DNA: { $share } % (wahrscheinlich { $from } bis { $to } %; { $sites } Stellen)", "Estimated share of foreign DNA: { $share } % (probably { $from } to { $to } %; { $sites } sites)"),
     ("foreign-none", "Fremde DNA nicht bestimmbar: zu wenige Stellen mit genug Reads ({ $sites })", "Foreign DNA cannot be determined: too few sites with enough reads ({ $sites })"),
     ("ancestry", "Genetische Ähnlichkeit zu den Vergleichsgruppen: { $list }", "Genetic similarity to the reference groups: { $list }"),
     ("ancestry-none", "Herkunft nicht bestimmbar: zu wenige Stellen mit genug Reads", "Ancestry cannot be determined: too few sites with enough reads"),
@@ -201,7 +202,12 @@ pub fn build(f: &Value, o: &Origin) -> Value {
             let level = if enough { "certain" } else { "partial" };
             if some {
                 let share = percent(&v["anteil"], 2).unwrap_or(0.0);
-                add("foreign-dna", tx("foreign", json!({"share": share, "sites": sites})), level, "fingerabdruck.verunreinigung");
+                // results from before the range was given have none
+                let text = match (percent(&v["bereich"][0], 2), percent(&v["bereich"][1], 2)) {
+                    (Some(from), Some(to)) => tx("foreign-range", json!({"share": share, "from": from, "to": to, "sites": sites})),
+                    _ => tx("foreign", json!({"share": share, "sites": sites})),
+                };
+                add("foreign-dna", text, level, "fingerabdruck.verunreinigung");
                 check("foreign", share, share < 100.0 * MAX_FOREIGN, tx("qc-below", json!({"x": 100.0 * MAX_FOREIGN})));
                 if share >= 100.0 * MAX_FOREIGN {
                     meaning.push(tx("mean-foreign", json!({})));

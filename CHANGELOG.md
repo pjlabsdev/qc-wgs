@@ -32,6 +32,11 @@
   - A genotype is given only where the reads are clear; before, fixed limits made 17 of 35,665
     genotypes of HG002, HG003 and HG004 wrong, now 2 (`QC_WGS_GENOTYPE=0`: as before).
   - 8 sites whose bases fit no genotype in eleven people no longer count (`QC_WGS_ALL_SITES=1`).
+  - The ancestry comes from all counted bases instead of finished genotypes. Below 10x there were none,
+    all groups counted alike, and at 2x the foreign share was up to 47 percentage points off, now 2.3
+    (`QC_WGS_ANCESTRY=0`: as before).
+  - The result gives a 95 % range of the foreign share (`bereich`), also in the report and on the page.
+- `validation/results/originals.tsv`: comparison with the replaced tools on HG002 at 30x.
 - Repeated reads are estimated from up to 400,000 instead of 100,000 sequences: on chr20 of HG002
   the error against a full count falls from 1.0 to 0.3 percentage points.
 - `qc-wgs-validate originals` and `tools/compare_originals.sh` put the results, time and memory of

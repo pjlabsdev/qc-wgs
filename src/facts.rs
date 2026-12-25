@@ -128,7 +128,7 @@ pub fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
             json!(round_to(a as f64 / b as f64, 4))
         }
     };
-    let weights = ancestry(fp, FP_MIN_DEPTH, 200);
+    let weights = ancestry(fp, 200);
     // Stellen mit mehr als der doppelten Mediantiefe fallen weg (Kopienzahl, Wiederholungen).
     let max_depth = (2 * median).max(FP_MIN_DEPTH);
     // Ein drittes Allel ist kein Lesefehler: Es machte die Fehlerrate dreimal zu hoch, und jeder
@@ -164,6 +164,12 @@ pub fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
         crate::fingerprint::foreign_mixture(fp, use_site, err, max_depth, &weights, &adjusted)
     };
     let clear = |t: &crate::fingerprint::Mixture| t.log_lik - adjusted.log_lik >= FP_ORIGIN_GAIN;
+    let (share, range) = match &two {
+        Some(t) if clear(t) => (t.alpha, t.range),
+        // Unentschieden zwischen beiden Rechnungen: Der Bereich umfasst beide.
+        Some(t) if t.log_lik - adjusted.log_lik >= 1.92 => (adjusted.alpha, (adjusted.range.0.min(t.range.0), adjusted.range.1.max(t.range.1))),
+        _ => (adjusted.alpha, adjusted.range),
+    };
     let cont = |c: &crate::fingerprint::Contamination| {
         json!({
             "anteil": round_to(c.alpha, 5),
@@ -185,7 +191,8 @@ pub fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
             .map(|(p, w)| json!({ "population": p, "anteil": round_to(*w, 4) }))
             .collect::<Vec<_>>(),
         "verunreinigung": {
-            "anteil": round_to(two.as_ref().filter(|t| clear(t)).map_or(adjusted.alpha, |t| t.alpha), 5),
+            "anteil": round_to(share, 5),
+            "bereich": [round_to(range.0, 5), round_to(range.1, 5)],
             "mit_zwei_herkuenften": two.as_ref().map(|t| {
                 let gain = t.log_lik - adjusted.log_lik;
                 json!({
