@@ -103,3 +103,40 @@ tools/compare_originals.sh SAMPLE.bam GRCh38.fa OUT_FOLDER
 
 It writes `OUT_FOLDER/originals.tsv`, the same in `OUT_FOLDER/part` (FastQC) and
 `OUT_FOLDER/sample` (TelSeq), and `OUT_FOLDER/times.tsv`. Somalier gets the sites of qc-wgs, so the genotypes can be compared.
+
+Results of commit e1d6fe0 on HG002 (30x, 703,028,545 records, macOS on Apple M5 with 16 GB, BAM on an
+external disk): `originals.tsv` (part `genome`, `chr20` for FastQC, `sample` for TelSeq) and
+`originals_times.tsv`. The first qc-wgs run took 187 s, the two later ones, in turn with mosdepth,
+248 s; there qc-wgs was no faster than mosdepth
+alone. samtools flagstat was held up by the disk (392 MB/s).
+
+### Where the results differ
+
+- **mosdepth.** It takes the overlap of a pair off only when the pair is flagged as proper; qc-wgs does
+  so for every pair, since both reads are one molecule: 54,300 positions. With `QC_WGS_OVERLAP=proper`
+  2,660 of 3.1 billion positions differ, each by one, where mosdepth counts one read less. This fits its
+  source: when both reads align without gaps, it takes the overlap off up to the end of the first
+  read, also when the second, shorter read ended before. The file has reads of different
+  lengths; the pairs concerned were not counted one by one.
+- **VerifyBamID2.** See GIAB above: the DNA is really there, and both programs find less than the known
+  genotypes show. The public file of the same sample was used there, not this one.
+- **Somalier.** A homozygous site with more than 1 % other bases stays open, at 30x a single base.
+- **FastQC.** GC per read comes from the first 100 bases of a read of 151. Repeated reads are followed for
+  the first 100,000 different sequences, in a sorted BAM the start of the chromosome. On chr20 of the
+  public file a full count left 82.2 % of all reads (85.9 % and 86.5 % for each mate on its own), that
+  rule, computed again, 92.0 %, and qc-wgs 86.2 % and 86.7 % for each mate.
+- **TelSeq.** Given the read length (`-r`), the results agree. Without it, reads with more than 16 repeats
+  are left out.
+
+## Foreign DNA with few reads
+
+`thinned` draws 90 to 2 % of the read pairs of the seven GIAB files and the four people of the 1000
+Genomes Project, five times each, as they are and with 5 % of the next person mixed in.
+
+```
+cargo run --release --bin qc-wgs-validate -- thinned validation/results giab/HG001.bam ... NA19017.bam
+```
+
+`thinned.tsv` compares the share with the mean of the same person at the largest depth and counts how often
+the range (`bereich`) contains it. Without mixing it does in 323 of 330 files, with 5 % of another
+person in 298 of 330: at a few x the ancestry of the second person is not yet clear.

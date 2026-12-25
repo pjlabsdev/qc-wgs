@@ -1,0 +1,15 @@
+part	tool	run	threads	wall_s	cpu_s	memory_mb
+genome	qc-wgs	1	4	187.2	641.4	872
+genome	qc-wgs-coverage	1	4	154.0	503.7	894
+genome	mosdepth	1	4	237.2	520.8	1937
+genome	verifybamid2	1	4	179.4	95.0	535
+genome	somalier	1	1	15.1	5.7	25
+genome	flagstat	1	4	107.8	235.5	5
+chr20	qc-wgs	1	1	6.8	15.5	290
+chr20	fastqc	1	1	56.5	61.8	543
+sample	qc-wgs	1	1	19.1	61.6	287
+sample	telseq	1	1	339.2	338.7	7
+genome	qc-wgs	2	4	247.9	893.5	1179
+genome	mosdepth	2	4	241.3	532.2	1939
+genome	qc-wgs	3	4	248.6	894.5	1145
+genome	mosdepth	3	4	236.1	520.3	1945

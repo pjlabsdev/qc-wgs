@@ -459,6 +459,13 @@ impl Counts {
         self.other > 2 && 10 * self.other > self.depth() + self.other
     }
 
+    /// Log-Wahrscheinlichkeit der Zählung bei Ref/Ref, gemischt und Alt/Alt.
+    fn fits(&self) -> [f64; 3] {
+        let (r, a) = (self.reference as f64, self.alt as f64);
+        let (right, wrong) = ((1.0 - ODD).ln(), ODD.ln());
+        [r * right + a * wrong, (r + a) * 0.5f64.ln(), r * wrong + a * right]
+    }
+
     pub fn genotype(&self, min_depth: u32) -> Genotype {
         let d = self.depth();
         if d < min_depth {
@@ -468,9 +475,7 @@ impl Counts {
             if self.third_allele() {
                 return Genotype::Unknown;
             }
-            let (r, a) = (self.reference as f64, self.alt as f64);
-            let (right, wrong) = ((1.0 - ODD).ln(), ODD.ln());
-            let fits = [r * right + a * wrong, (r + a) * 0.5f64.ln(), r * wrong + a * right];
+            let fits = self.fits();
             let of = [Genotype::HomRef, Genotype::Het, Genotype::HomAlt];
             let clear = |i: usize| (0..3).all(|j| i == j || fits[i] - fits[j] >= CLEAR.ln());
             return (0..3).find(|&i| clear(i)).map_or(Genotype::Unknown, |i| of[i]);
@@ -498,6 +503,25 @@ pub struct Contamination {
     pub log_lik_zero: f64,
     /// Benutzte Stellen.
     pub sites: usize,
+    /// Bereich, in dem der Anteil mit 95 % Sicherheit liegt, soweit das Modell stimmt.
+    pub range: (f64, f64),
+}
+
+/// Die Anteile um den besten herum, deren Log-Likelihood höchstens 1,92 kleiner ist
+/// (Likelihood-Quotient, 95 %).
+fn range(alpha: f64, best: f64, log_lik: impl Fn(f64) -> f64) -> (f64, f64) {
+    let edge = |end: f64| {
+        if best - log_lik(end) < 1.92 {
+            return end;
+        }
+        let (mut inside, mut outside) = (alpha, end);
+        for _ in 0..20 {
+            let mid = (inside + outside) / 2.0;
+            if best - log_lik(mid) < 1.92 { inside = mid } else { outside = mid }
+        }
+        inside
+    };
+    (edge(0.0), edge(0.5))
 }
 
 /// Schätzt den Anteil fremder DNA wie VerifyBamID ohne Chip-Genotypen (FREEMIX): Die Probe
@@ -537,8 +561,12 @@ pub fn contamination(
         }
         total
     };
-    // Goldener Schnitt auf [0, 0,5]; die Likelihood ist dort eingipflig.
-    let (mut lo, mut hi) = (0.0f64, 0.5f64);
+    // Bei wenig Reads kann die Likelihood mehrere Gipfel haben: erst ein Raster, dann der
+    // Goldene Schnitt um den höchsten Punkt.
+    const GRID: [f64; 12] = [0.0, 0.0025, 0.005, 0.01, 0.02, 0.04, 0.07, 0.12, 0.2, 0.3, 0.4, 0.5];
+    let at = GRID.map(&log_lik);
+    let top = (0..GRID.len()).fold(0, |a, b| if at[b] > at[a] { b } else { a });
+    let (mut lo, mut hi) = (GRID[top.saturating_sub(1)], GRID[(top + 1).min(GRID.len() - 1)]);
     let g = (5f64.sqrt() - 1.0) / 2.0;
     let (mut x1, mut x2) = (hi - g * (hi - lo), lo + g * (hi - lo));
     let (mut f1, mut f2) = (log_lik(x1), log_lik(x2));
@@ -569,6 +597,7 @@ pub fn contamination(
         log_lik: best,
         log_lik_zero: zero,
         sites: picked.len(),
+        range: range(alpha, best, log_lik),
     }
 }
 
@@ -580,6 +609,8 @@ pub struct Mixture {
     pub own: Vec<f64>,
     pub foreign: Vec<f64>,
     pub log_lik: f64,
+    /// wie in [`Contamination`], bei festen Herkünften
+    pub range: (f64, f64),
 }
 
 /// Wie [`contamination`], aber mit eigener Herkunft für beide Personen. Mit nur einer Herkunft
@@ -708,51 +739,53 @@ pub fn foreign_mixture(
         }
         best = now;
     }
-    Some(Mixture { alpha, own, foreign, log_lik: best })
+    let last = priors(&own, &foreign);
+    let range = range(alpha, log_lik(alpha, &last), |a| log_lik(a, &last));
+    Some(Mixture { alpha, own, foreign, log_lik: best, range })
 }
 
 /// Anteile der Herkunft aus den Populationen der Tabelle, wie eine überwachte
-/// ADMIXTURE-Schätzung mit festen Allelfrequenzen: Jede Allelkopie der sicheren Genotypen
-/// stammt mit Gewicht w_k aus Population k; EM über die Gewichte. Ergebnis summiert zu 1.
-pub fn ancestry(fp: &Fingerprint, min_depth: u32, rounds: usize) -> Vec<f64> {
+/// ADMIXTURE-Schätzung mit festen Allelfrequenzen: Jede Allelkopie stammt mit Gewicht w_k aus
+/// Population k; EM über die Gewichte. Ergebnis summiert zu 1.
+///
+/// Die Kopien je Stelle sind Erwartungswerte aus den Zählungen, nicht feste Genotypen: So trägt
+/// auch ein einzelner Read bei. Aus festen Genotypen (bis 0.2.0) blieb unter 10x nichts übrig,
+/// alle Gruppen galten als gleich wahrscheinlich, und der Anteil fremder DNA wurde bei 2x bis zu
+/// 47 Prozentpunkte zu hoch.
+pub fn ancestry(fp: &Fingerprint, rounds: usize) -> Vec<f64> {
     let k = fp.populations.len();
     if k == 0 {
         return Vec::new();
     }
-    let calls: Vec<(usize, u32)> = fp
+    let called_only = std::env::var("QC_WGS_ANCESTRY").is_ok_and(|v| v == "0");
+    let sites: Vec<([f64; 3], &[f64])> = fp
         .counts
         .iter()
         .enumerate()
-        .filter(|(i, _)| is_autosome(&fp.sites[*i].contig))
-        .filter_map(|(i, c)| match c.genotype(min_depth) {
-            Genotype::HomRef => Some((i, 0)),
-            Genotype::Het => Some((i, 1)),
-            Genotype::HomAlt => Some((i, 2)),
-            Genotype::Unknown => None,
+        .filter(|(i, c)| is_autosome(&fp.sites[*i].contig) && c.depth() > 0 && !c.third_allele() && fp.sites[*i].pop_af.len() == k)
+        .filter_map(|(i, c)| {
+            let mut fits = c.fits();
+            if called_only {
+                let g = [Genotype::HomRef, Genotype::Het, Genotype::HomAlt].iter().position(|g| *g == c.genotype(10))?;
+                fits = std::array::from_fn(|j| if j == g { 0.0 } else { f64::NEG_INFINITY });
+            }
+            let best = fits.iter().fold(f64::MIN, |a, b| a.max(*b));
+            Some((fits.map(|x| (x - best).exp()), &fp.sites[i].pop_af[..]))
         })
         .collect();
     let mut w = vec![1.0 / k as f64; k];
-    if calls.is_empty() {
+    if sites.is_empty() {
         return w;
     }
-    let mut r = vec![0.0; k];
     for _ in 0..rounds {
         let mut acc = vec![0.0; k];
-        for &(i, g) in &calls {
-            let f = &fp.sites[i].pop_af;
-            for (copies, alt) in [(g, true), (2 - g, false)] {
-                if copies == 0 {
-                    continue;
-                }
-                let mut sum = 0.0;
-                for j in 0..k {
-                    let p = f[j].clamp(1e-4, 1.0 - 1e-4);
-                    r[j] = w[j] * if alt { p } else { 1.0 - p };
-                    sum += r[j];
-                }
-                for j in 0..k {
-                    acc[j] += copies as f64 * r[j] / sum;
-                }
+        for (fits, f) in &sites {
+            let p: f64 = w.iter().zip(*f).map(|(w, f)| w * f.clamp(1e-4, 1.0 - 1e-4)).sum();
+            let g = [(1.0 - p) * (1.0 - p) * fits[0], 2.0 * p * (1.0 - p) * fits[1], p * p * fits[2]];
+            let alt = (g[1] + 2.0 * g[2]) / (g[0] + g[1] + g[2]);
+            for j in 0..k {
+                let f = f[j].clamp(1e-4, 1.0 - 1e-4);
+                acc[j] += w[j] * (alt * f / p + (2.0 - alt) * (1.0 - f) / (1.0 - p));
             }
         }
         let total: f64 = acc.iter().sum();
@@ -857,6 +890,35 @@ mod tests {
         assert_eq!(count(&[mate(b'a', 0, 7, 30, b"AAAAATAA"), mate(b'a', 7, 0, 30, b"AAACAA")]), (0, 1, 0));
         // zwei Fragmente
         assert_eq!(count(&[mate(b'a', 0, 2, 30, b"AAAAATAA"), mate(b'b', 0, 2, 30, b"AAAAACAA"), mate(b'b', 2, 0, 30, b"AAACAA"), mate(b'a', 2, 0, 30, b"AAATAA")]), (1, 1, 0));
+    }
+
+    /// Zwei Reads je Stelle, keine fremde DNA, eine Person der zweiten Gruppe: Die Gruppe wird
+    /// auch ohne einen einzigen festen Genotyp gefunden, und der Bereich enthält 0.
+    #[test]
+    fn ancestry_and_range_with_two_reads_per_site() {
+        let mut x = 88172645463325252u64;
+        let mut coin = |p: f64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            ((x >> 11) as f64 / (1u64 << 53) as f64) < p
+        };
+        let (mut sites, mut counts) = (Vec::new(), Vec::new());
+        for i in 0..6000u64 {
+            let f = if i % 2 == 0 { [0.2, 0.7] } else { [0.7, 0.2] };
+            sites.push(Site { contig: "chr1".into(), pos: 10 * i, reference: b'A', alt: b'G', af: 0.45, pop_af: f.to_vec() });
+            let share = (coin(f[1]) as u8 + coin(f[1]) as u8) as f64 / 2.0;
+            let alt = coin(share) as u32 + coin(share) as u32;
+            counts.push(Counts { reference: 2 - alt, alt, other: 0 });
+        }
+        let mut f = Fingerprint::new(sites, vec!["a".into(), "b".into()], &["chr1".to_string()]);
+        f.counts = counts;
+        assert!(f.counts.iter().all(|c| c.genotype(10) == Genotype::Unknown));
+        let w = ancestry(&f, 200);
+        assert!(w[1] > 0.9, "{w:?}");
+        let af = |i: usize| f.sites[i].pop_af.iter().zip(&w).map(|(p, w)| p * w).sum();
+        let c = contamination(&f.counts, af, |_| true, 1e-4, 20);
+        assert!(c.range.0 <= 0.001 && c.alpha <= c.range.1 && c.range.1 < 0.1, "{c:?}");
     }
 
     /// Zählungen von HG002 bis HG004 mit dem Genotyp aus dem GIAB-Vergleichssatz: Mit festen
@@ -1029,7 +1091,7 @@ mod tests {
         }
         let mut f = Fingerprint::new(sites, vec!["a".into(), "b".into()], &["chr1".to_string()]);
         f.counts = counts;
-        let w = ancestry(&f, 10, 100);
+        let w = ancestry(&f, 100);
         assert!(w[1] > 0.95, "{w:?}");
     }
 

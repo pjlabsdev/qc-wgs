@@ -1,0 +1,34 @@
+part	tool	measure	original	qc_wgs	difference
+genome	samtools flagstat	in total	703028545	703028545	0
+genome	samtools flagstat	secondary	0	0	0
+genome	samtools flagstat	supplementary	2572251	2572251	0
+genome	samtools flagstat	duplicates	65421217	65421217	0
+genome	samtools flagstat	mapped	702404727	702404727	0
+genome	samtools flagstat	properly paired	690606640	690606640	0
+genome	samtools flagstat	singletons	282024	282024	0
+genome	mosdepth	bases	89020046979	89019988655	-58324
+genome	mosdepth	mean	28.67	28.67	0.00
+genome	mosdepth	summary lines that differ	0	120	120
+genome	mosdepth	distribution lines that differ	0	3451	3451
+genome	mosdepth	positions compared	3105044110	3105044110	0
+genome	mosdepth	positions with another depth	0	54300	54300
+genome	mosdepth	largest difference in depth	0	38	38
+genome	mosdepth, QC_WGS_OVERLAP=proper	bases	89020046979	89020049639	2660
+genome	mosdepth, QC_WGS_OVERLAP=proper	mean	28.67	28.67	0.00
+genome	mosdepth, QC_WGS_OVERLAP=proper	summary lines that differ	0	48	48
+genome	mosdepth, QC_WGS_OVERLAP=proper	distribution lines that differ	0	0	0
+genome	mosdepth, QC_WGS_OVERLAP=proper	positions compared	3105044110	3105044110	0
+genome	mosdepth, QC_WGS_OVERLAP=proper	positions with another depth	0	2660	2660
+genome	mosdepth, QC_WGS_OVERLAP=proper	largest difference in depth	0	1	1
+genome	VerifyBamID2	foreign DNA	0.00584	0.00650	0.00066
+genome	Somalier	n_hom_ref	3006	3418	412
+genome	Somalier	n_het	5588	5777	189
+genome	Somalier	n_hom_alt	2900	3120	220
+chr20	FastQC	reads	16036603	16036603	0
+chr20	FastQC	mean quality, cycle with the largest difference	34.122	34.122	0.000
+chr20	FastQC	bases in %, cycle with the largest difference	27.991	27.991	-0.000
+chr20	FastQC	N in %, cycle with the largest difference	0.0052	0.0052	-0.0000
+chr20	FastQC	reads with GC of n %, share in %, largest difference	1.585	1.164	-0.421
+chr20	FastQC	reads with adapter in %, cycle and adapter with the largest difference	1.2449	1.2449	0.0000
+chr20	FastQC	different reads in % (FastQC: both mates together)	92.03	86.74	-5.30
+sample	TelSeq	telomere length, kb	3.789	3.788	-0.001

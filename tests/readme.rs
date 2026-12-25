@@ -56,6 +56,29 @@ fn numbers_come_from_the_results() {
         let share = |i: usize| c[i].parse::<f64>().unwrap() * 100.0;
         rows.push(format!("| {} | {:.2} % | {:.2} % | {:.2} % |", c[0], share(3), share(4), share(5)));
     }
+    for l in include_str!("../validation/results/thinned.tsv").lines().skip(1).filter(|l| l.starts_with("0\t")) {
+        let c: Vec<&str> = l.split('\t').collect();
+        let n = |i: usize| c[i].parse::<f64>().unwrap();
+        rows.push(format!("| {:.1}x | {:.2} | {} of {} |", n(3), n(5).abs() * 100.0, c[6], c[2]));
+    }
+    let times: Vec<Vec<&str>> = include_str!("../validation/results/originals_times.tsv").lines().skip(1).map(|l| l.split('\t').collect()).collect();
+    let time = |part: &str, tool: &str| {
+        let t: Vec<f64> = times.iter().filter(|t| t[0] == part && t[1] == tool).map(|t| t[4].parse().unwrap()).collect();
+        (t.iter().fold(f64::MAX, |a, b| a.min(*b)), t.iter().fold(0.0, |a: f64, b| a.max(*b)))
+    };
+    let (a, b, c) = (time("genome", "mosdepth"), time("genome", "qc-wgs"), time("genome", "flagstat").0);
+    rows.push(format!("| {:.0} to {:.0} s | {:.0} to {:.0} s for everything |", a.0, a.1, b.0, b.1));
+    rows.push(format!("| {c:.0} s | in the same pass |"));
+    rows.push(format!("0.65 % | {:.0} s |", time("genome", "verifybamid2").0));
+    rows.push(format!("| {:.0} s | {:.0} s |", time("chr20", "fastqc").0, time("chr20", "qc-wgs").0));
+    rows.push(format!("| {:.0} s | {:.0} s |", time("sample", "telseq").0, time("sample", "qc-wgs").0));
+    let both: HashMap<(&str, &str), (&str, &str)> = include_str!("../validation/results/originals.tsv").lines().skip(1).map(|l| { let c: Vec<&str> = l.split('\t').collect(); ((c[1], c[2]), (c[3], c[4])) }).collect();
+    let genotypes = |f: fn(&(&str, &str)) -> u64| ["n_hom_ref", "n_het", "n_hom_alt"].iter().map(|m| f(&both[&("Somalier", *m)])).sum::<u64>();
+    rows.push(format!("| {} genotypes | {} |", thousands(genotypes(|x| x.0.parse().unwrap())), thousands(genotypes(|x| x.1.parse().unwrap()))));
+    let t = both[&("TelSeq", "telomere length, kb")];
+    rows.push(format!("| {} kb | {} kb |", t.0, t.1));
+    let m = both[&("mosdepth", "mean")];
+    rows.push(format!("| mean {}x | {}x |", m.0, m.1));
     for r in rows {
         assert!(readme.contains(&r), "README lacks: {r}");
     }

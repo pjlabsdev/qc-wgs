@@ -163,7 +163,7 @@ fn thousand_genomes(dir: &str, ped: &str, out: &str) -> Res<()> {
                 _ => Counts::default(),
             };
         }
-        ancestry(&fp, 10, 200)
+        ancestry(&fp, 200)
     });
     let of = |g: &str| match g {
         "AFR" => "afr",
@@ -290,6 +290,60 @@ fn mixtures(paths: &[&str], out: &str) -> Res<()> {
     std::fs::write(out.join("mixtures.tsv"), sum).map_err(|e| e.to_string())
 }
 
+/// The same files with fewer and fewer read pairs: does the foreign share stay, down to a depth of
+/// about one? Compared with a share of 5 % of another person as well, mixed into the first file.
+fn thinned(out: &str, paths: &[&str]) -> Res<()> {
+    let people: Vec<Reads> = paths.iter().map(|p| reads(p)).collect::<Res<_>>()?;
+    let depth: Vec<f64> = people.iter().map(|p| autosomal_bases(&drawn(p, 1.0, 0))).collect();
+    let mut jobs = Vec::new();
+    for own in 0..people.len() {
+        for foreign in [0.0, 0.05] {
+            for share in [0.9, 0.3, 0.15, 0.07, 0.04, 0.02] {
+                for round in 0..ROUNDS {
+                    jobs.push((own, foreign, share, round));
+                }
+            }
+        }
+    }
+    let rows = parallel(jobs.len(), |i| {
+        let (own, foreign, share, round) = jobs[i];
+        let other = (own + 1) % people.len();
+        let mut f = drawn(&people[own], share * (1.0 - foreign), round);
+        let sites = f.sites.iter().filter(|s| qc_wgs::fingerprint::is_autosome(&s.contig)).count() as f64;
+        if foreign > 0.0 {
+            f.merge(&drawn(&people[other], share * foreign * depth[own] / depth[other], round));
+        }
+        let v = qc_wgs::facts::fingerprint_json(&f);
+        let c = &v["verunreinigung"];
+        let n = |x: &serde_json::Value| x.as_f64().unwrap_or(f64::NAN);
+        (own, foreign, share, autosomal_bases(&f) / sites, n(&c["anteil"]), n(&c["bereich"][0]), n(&c["bereich"][1]))
+    });
+    let mut all = String::from("person\tadded\tmean_depth\tfound\tfrom\tto\n");
+    for (own, foreign, _, d, found, from, to) in &rows {
+        let _ = writeln!(all, "{}\t{foreign}\t{d:.2}\t{found:.5}\t{from:.5}\t{to:.5}", people[*own].name);
+    }
+    // against the mean of the same person at the largest depth
+    let mut sum = String::from("added\tkept\tfiles\tmean_depth\tmean_difference\tlargest_difference\tinterval_holds\n");
+    for foreign in [0.0, 0.05] {
+        for share in [0.9, 0.3, 0.15, 0.07, 0.04, 0.02] {
+            let these: Vec<_> = rows.iter().filter(|r| r.1 == foreign && r.2 == share).collect();
+            let full = |own: usize| {
+                let f: Vec<f64> = rows.iter().filter(|r| r.0 == own && r.1 == foreign && r.2 == 0.9).map(|r| r.4).collect();
+                f.iter().sum::<f64>() / f.len() as f64
+            };
+            let e: Vec<f64> = these.iter().map(|r| r.4 - full(r.0)).collect();
+            let n = these.len() as f64;
+            let largest = e.iter().fold(0.0, |a: f64, b| if b.abs() > a.abs() { *b } else { a });
+            let holds = these.iter().filter(|r| r.5 <= full(r.0) && full(r.0) <= r.6).count();
+            let _ = writeln!(sum, "{foreign}\t{share}\t{n}\t{:.2}\t{:.5}\t{largest:.5}\t{holds}", these.iter().map(|r| r.3).sum::<f64>() / n, e.iter().sum::<f64>() / n);
+        }
+    }
+    print!("{sum}");
+    let out = std::path::Path::new(out);
+    std::fs::write(out.join("thinned_all.tsv"), all).map_err(|e| e.to_string())?;
+    std::fs::write(out.join("thinned.tsv"), sum).map_err(|e| e.to_string())
+}
+
 /// Stretches of the reference that a record covers with a base.
 type Blocks = Vec<(usize, usize)>;
 
@@ -381,9 +435,10 @@ fn main() {
         ["thousand-genomes", dir, ped, out] => thousand_genomes(dir, ped, out),
         ["coverage", bam, per_base, out] => coverage(bam, per_base, out),
         ["originals", dir, out] => originals::run(dir, out),
+        ["thinned", out, ref bams @ ..] if bams.len() > 1 => thinned(out, bams),
         ["giab", dir, out] => giab::run(dir, out),
         ["mixtures", out, ref bams @ ..] if bams.len() > 1 => mixtures(bams, out),
-        _ => Err("usage:\n  qc-wgs-validate thousand-genomes GENOTYPE_FOLDER PEDIGREE.txt OUT_FOLDER\n  qc-wgs-validate mixtures OUT_FOLDER A.bam B.bam [C.bam ...]\n  qc-wgs-validate coverage FILE.bam FILE.per-base.bed.gz OUT_FOLDER\n  qc-wgs-validate giab FOLDER OUT_FOLDER\n  qc-wgs-validate originals FOLDER_WITH_BOTH_RESULTS OUT_FOLDER".into()),
+        _ => Err("usage:\n  qc-wgs-validate thousand-genomes GENOTYPE_FOLDER PEDIGREE.txt OUT_FOLDER\n  qc-wgs-validate mixtures OUT_FOLDER A.bam B.bam [C.bam ...]\n  qc-wgs-validate coverage FILE.bam FILE.per-base.bed.gz OUT_FOLDER\n  qc-wgs-validate thinned OUT_FOLDER A.bam B.bam [C.bam ...]\n  qc-wgs-validate giab FOLDER OUT_FOLDER\n  qc-wgs-validate originals FOLDER_WITH_BOTH_RESULTS OUT_FOLDER".into()),
     };
     if let Err(e) = r {
         eprintln!("{e}");
