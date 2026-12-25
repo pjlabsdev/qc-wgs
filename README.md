@@ -102,6 +102,16 @@ at full depth in percentage points, and how often the 95 % range of the result c
 | 1.2x | 1.27 | 55 of 55 |
 | 0.6x | 4.80 | 54 of 55 |
 
+Sex chromosomes of the people of the 1000 Genomes Project against the pedigree, two independent files
+per person, reads counted from the indexes:
+
+| Reference | Pedigree | People | Same | Other | Unclear |
+|---|---|---|---|---|---|
+| GRCh37 | XX | 1,271 | 1,249 | 0 | 22 |
+| GRCh37 | XY | 1,233 | 1,229 | 0 | 4 |
+| GRCh38 | XX | 1,270 | 1,245 | 0 | 25 |
+| GRCh38 | XY | 1,232 | 1,226 | 0 | 6 |
+
 ### Next to the tools it replaces
 
 HG002 at 30x (BAM of 42 GB, Mac with M5, read from one external disk, 4 threads; qc-wgs and mosdepth

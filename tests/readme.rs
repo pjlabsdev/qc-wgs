@@ -79,6 +79,11 @@ fn numbers_come_from_the_results() {
     rows.push(format!("| {} kb | {} kb |", t.0, t.1));
     let m = both[&("mosdepth", "mean")];
     rows.push(format!("| mean {}x | {}x |", m.0, m.1));
+    for l in include_str!("../validation/results/sex.tsv").lines().skip(1) {
+        let c: Vec<&str> = l.split('\t').collect();
+        let n: Vec<String> = c[2..6].iter().map(|x| thousands(x.parse().unwrap())).collect();
+        rows.push(format!("| {} | {} | {} |", c[0].replace("grch", "GRCh"), c[1], n.join(" | ")));
+    }
     for r in rows {
         assert!(readme.contains(&r), "README lacks: {r}");
     }

@@ -515,10 +515,11 @@ fn details_tab(l: &Lang, facts: &Value, part: &Value) -> String {
         // how the automatic statements came about
         let g = &facts["abdeckung"]["geschlecht"];
         let r = |v: &Value| v.as_f64().map_or("-".into(), |x| l.num(x, 3));
+        let usual = |k: &str, mean: &str| if g[k].is_null() { &g[mean] } else { &g[k] };
         let v = &facts["fingerabdruck"]["verunreinigung"];
         let mut rows = vec![
             vec![l.t("Referenzgenom", "Reference genome").into(), esc(facts["referenz"].as_str().unwrap_or(l.t("unbekannt", "unknown"))), l.t("Namen und Längen der Chromosomen im Kopf der Datei", "names and lengths of the chromosomes in the file header").into()],
-            vec![l.t("Geschlechtschromosomen", "Sex chromosomes").into(), esc(if g["deutung"] == "unklar" { l.t("unklar", "unclear") } else { g["deutung"].as_str().unwrap_or("-") }), format!("X {} · Y {} {}", r(&g["x_zu_autosomen"]), r(&g["y_zu_autosomen"]), l.t("im Verhältnis zu den Autosomen", "relative to the autosomes"))],
+            vec![l.t("Geschlechtschromosomen", "Sex chromosomes").into(), esc(if g["deutung"] == "unklar" { l.t("unklar", "unclear") } else if g["deutung"] == "unbekannt" { l.t("nicht bestimmbar", "cannot be determined") } else { g["deutung"].as_str().unwrap_or("-") }), format!("X {} · Y {} {}", r(usual("x_ueblich", "x_zu_autosomen")), r(usual("y_ueblich", "y_zu_autosomen")), l.t("im Verhältnis zu den Autosomen", "relative to the autosomes"))],
         ];
         if v.is_object() {
             rows.push(vec![l.t("Fremde DNA", "Foreign DNA").into(), l.pct(&v["anteil"], 2), format!("{} {}; {} {}; {} {}", l.int(&v["an_herkunft_angepasst"]["stellen"]), l.t("Stellen", "sites"), l.t("Abstand der Log-Likelihood zu 0 %", "log-likelihood distance to 0 %"), l.num(f(&v["an_herkunft_angepasst"]["log_likelihood_abstand"]), 1), l.t("Lesefehler", "read error"), l.pct(&v["lesefehler"], 3))]);

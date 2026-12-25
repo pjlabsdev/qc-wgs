@@ -20,6 +20,7 @@ pub mod flagstat;
 pub mod qc;
 pub mod readqc;
 pub mod repeats;
+pub mod sex;
 pub mod relate;
 
 pub use flagstat::{Counts, FlagStats};

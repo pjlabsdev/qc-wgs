@@ -264,7 +264,7 @@ fn qc(args: &[String]) {
         let step = runlog::begin("evaluate");
         let facts = facts::facts(path, &s.header_text, &s.qc, Some(&s.depth), s.build, &[]);
         let sex = &facts["abdeckung"]["geschlecht"];
-        runlog::decision("evaluate", "sex", sex["deutung"].as_str().unwrap_or("?"), "from the coverage of X and Y relative to the autosomes", sex.clone());
+        runlog::decision("evaluate", "sex", sex["deutung"].as_str().unwrap_or("?"), "from the usual coverage (per 100 kb) of X and Y relative to the autosomes", sex.clone());
         if let Some(v) = facts["fingerabdruck"].as_object() {
             runlog::decision("evaluate", "foreign_dna", &v["verunreinigung"]["anteil"].to_string(), "share with the highest likelihood at the common SNVs", v["verunreinigung"].clone());
         }

@@ -1,0 +1,5 @@
+genome	pedigree	people	same	other	unclear	same_by_mean	other_by_mean	unclear_by_mean
+grch37	XX	1271	1249	0	22	1259	0	12
+grch37	XY	1233	1229	0	4	1230	0	3
+grch38	XX	1270	1245	0	25	0	0	1270
+grch38	XY	1232	1226	0	6	1231	0	1
