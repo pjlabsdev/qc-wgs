@@ -89,6 +89,31 @@ Results: `giab_genotypes.tsv` (also with the limits of Somalier 0.3 on the same 
 of its value. The rules for genotypes and the list of unreliable sites were set on these samples;
 they are not unseen data for them.
 
+## Other sequencing machines
+
+`platforms` compares the genotypes of further files of HG002 with the same benchmark, with and
+without the check for lost reads: PacBio HiFi, Element and BGISEQ, all public files of GIAB and their
+makers, read at every eighth or fourth site of the table.
+
+```
+cargo run --release --bin qc-wgs-validate -- platforms giab validation/results hifi.bam element.bam bgi.bam
+```
+
+Result: `platforms.tsv`. In the BGISEQ file 10 genotypes were wrong, all of them mixed sites called
+homozygous: it was aligned to GRCh38 with ALT sequences without marking them as such, and at 69 of
+109 covered places with an ALT or patch sequence most reads have a MAPQ below 20. In twelve files
+aligned otherwise that is so at one place at most. The limits (15 % of the reads at a single site, a
+fifth of the places) were set on this file, so it is not unseen data for them. The check leaves about
+0.6 % of the right genotypes open in the GIAB files.
+
+## Close relatives as the source of foreign DNA
+
+`family` mixes HG002, HG003 and HG004 (child, father, mother) like `mixtures`. A parent shares half of the
+alleles, so an estimate for a stranger finds only about half of their DNA. The three files contain
+about 0.8 % DNA of other GIAB samples before anything is mixed in; the truth here is only what was mixed, so
+shares below 1 % and the range do not say much. Results: `family.tsv` and `family_all.tsv` with the
+relation that was found.
+
 ## The tools that qc-wgs replaces
 
 `tools/compare_originals.sh` runs qc-wgs, mosdepth, VerifyBamID2, Somalier, TelSeq, FastQC and

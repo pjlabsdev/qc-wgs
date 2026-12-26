@@ -42,6 +42,11 @@
   mixtures of strangers was taken for relatives.
 - The 95 % range of the foreign share includes 3 % for the model: it holds the true share in 178 instead of
   127 of 180 mixtures with 5 to 20 %.
+- Sites where reads of one allele may be missing stay open: more than 15 % of the reads also fit
+  elsewhere, or the file was aligned with ALT sequences that were not marked as such. In a BGISEQ file
+  of HG002, 10 of 2,899 genotypes were wrong, now 0 of 2,851; about 0.6 % of the right genotypes of the
+  GIAB files are left open (`QC_WGS_LOST_READS=0`: as before).
+- `qc-wgs-validate platforms`: HG002 of other sequencing machines against the benchmark.
 - `relate`: with more than 5 % foreign DNA in a sample, only `same` or `unknown` is said. A sample with 20 %
   of a stranger passed for the sibling of that stranger (`QC_WGS_RELATE_FOREIGN=0`: as before).
 - No telomere length for files with only parts of the genome.
