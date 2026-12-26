@@ -95,9 +95,19 @@ const FP_ERR_MIN: f64 = 1e-4;
 /// 0,25 % fremder DNA im Mittel 0,03 statt 0,04 Punkte daneben).
 const FP_ORIGIN_GAIN: f64 = 20.0;
 
+/// Ab diesem Gewinn gilt die fremde DNA als die eines nahen Verwandten, unter dem zweiten Wert ist
+/// er ausgeschlossen, dazwischen ist beides möglich. Gemessen mit `qc-wgs-validate mixtures`: Bei
+/// 540 Mischungen Fremder war der Gewinn höchstens 0,6; bei Elternteil und Kind (HG002, HG003,
+/// HG004) ab 10 % mindestens 10,8 und bei 5 % höchstens 7,6.
+const FP_RELATIVE_GAIN: f64 = 10.0;
+const FP_RELATIVE_OUT: f64 = -50.0;
+/// Fehler des Modells als Anteil des Schätzwerts. Der Bereich aus der Likelihood kennt nur den
+/// Zufall der Reads und enthielt bei 5 bis 20 % fremder DNA nur 127 von 180 wahren Werten.
+const FP_MODEL_ERROR: f64 = 0.03;
+
 /// Proben-Fingerabdruck, Herkunft und Verunreinigung, siehe `crate::fingerprint`.
 pub fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
-    use crate::fingerprint::{Genotype, ancestry, contamination, is_autosome, is_x};
+    use crate::fingerprint::{Genotype, PARENT_CHILD, SIBLINGS, ancestry, contamination, contamination_by, is_autosome, is_x};
     let n = fp.sites.len();
     let (mut auto_called, mut auto_het, mut x_called, mut x_het) = (0u64, 0u64, 0u64, 0u64);
     let mut depths: Vec<u32> = Vec::with_capacity(n);
@@ -164,12 +174,27 @@ pub fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
         crate::fingerprint::foreign_mixture(fp, use_site, err, max_depth, &weights, &adjusted)
     };
     let clear = |t: &crate::fingerprint::Mixture| t.log_lik - adjusted.log_lik >= FP_ORIGIN_GAIN;
+    // Fremde DNA von Verwandten teilt Allele mit der Probe und fällt sonst zu niedrig aus
+    // (QC_WGS_RELATIVES=0: nicht prüfen, wie bis 0.2.0).
+    let relative = if adjusted.alpha <= 0.0 || std::env::var("QC_WGS_RELATIVES").is_ok_and(|v| v == "0") {
+        None
+    } else {
+        [("elternteil_oder_kind", PARENT_CHILD), ("geschwister", SIBLINGS)]
+            .map(|(name, kin)| (name, contamination_by(kin, &fp.counts, mixed_af, use_site, err, max_depth)))
+            .into_iter()
+            .max_by(|a, b| a.1.log_lik.total_cmp(&b.1.log_lik))
+    };
+    let unrelated = two.as_ref().map_or(adjusted.log_lik, |t| t.log_lik.max(adjusted.log_lik));
+    let relative = relative.map(|(name, c)| (name, c.log_lik - unrelated, c));
+    let found = relative.as_ref().filter(|r| r.1 >= FP_RELATIVE_GAIN);
     let (share, range) = match &two {
+        _ if found.is_some() => found.map(|r| (r.2.alpha, r.2.range)).unwrap_or_default(),
         Some(t) if clear(t) => (t.alpha, t.range),
         // Unentschieden zwischen beiden Rechnungen: Der Bereich umfasst beide.
         Some(t) if t.log_lik - adjusted.log_lik >= 1.92 => (adjusted.alpha, (adjusted.range.0.min(t.range.0), adjusted.range.1.max(t.range.1))),
         _ => (adjusted.alpha, adjusted.range),
     };
+    let widened = |r: (f64, f64)| json!([round_to(r.0 * (1.0 - FP_MODEL_ERROR), 5), round_to((r.1 * (1.0 + FP_MODEL_ERROR)).min(0.5), 5)]);
     let cont = |c: &crate::fingerprint::Contamination| {
         json!({
             "anteil": round_to(c.alpha, 5),
@@ -192,13 +217,20 @@ pub fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
             .collect::<Vec<_>>(),
         "verunreinigung": {
             "anteil": round_to(share, 5),
-            "bereich": [round_to(range.0, 5), round_to(range.1, 5)],
+            "bereich": widened(range),
+            "verwandte": relative.as_ref().map(|(name, gain, c)| json!({
+                "deutung": if found.is_some() { "erkannt" } else if *gain > FP_RELATIVE_OUT { "moeglich" } else { "ausgeschlossen" },
+                "art": name,
+                "anteil": round_to(c.alpha, 5),
+                "bereich": widened(c.range),
+                "log_likelihood_gewinn": round_to(*gain, 2),
+            })),
             "mit_zwei_herkuenften": two.as_ref().map(|t| {
                 let gain = t.log_lik - adjusted.log_lik;
                 json!({
                     "anteil": round_to(t.alpha, 5),
                     "log_likelihood_gewinn": round_to(gain, 2),
-                    "herkunft_fremd": clear(t).then(|| {
+                    "herkunft_fremd": (clear(t) && found.is_none()).then(|| {
                         fp.populations.iter().zip(&t.foreign)
                             .map(|(p, w)| json!({ "population": p, "anteil": round_to(*w, 4) }))
                             .collect::<Vec<_>>()

@@ -36,6 +36,15 @@
     all groups counted alike, and at 2x the foreign share was up to 47 percentage points off, now 2.3
     (`QC_WGS_ANCESTRY=0`: as before).
   - The result gives a 95 % range of the foreign share (`bereich`), also in the report and on the page.
+- Foreign DNA of a parent, child or sibling is no longer underestimated from about 10 % on: with 20 % of a
+  parent the largest error falls from 7.4 to 1.1 percentage points. Below that the reads cannot tell, and
+  the report names both shares (`verunreinigung.verwandte`, `QC_WGS_RELATIVES=0`: as before). None of 540
+  mixtures of strangers was taken for relatives.
+- The 95 % range of the foreign share includes 3 % for the model: it holds the true share in 178 instead of
+  127 of 180 mixtures with 5 to 20 %.
+- `relate`: with more than 5 % foreign DNA in a sample, only `same` or `unknown` is said. A sample with 20 %
+  of a stranger passed for the sibling of that stranger (`QC_WGS_RELATE_FOREIGN=0`: as before).
+- No telomere length for files with only parts of the genome.
 - Sex comes from the usual instead of the mean coverage of X and Y (`QC_WGS_SEX=0`: as before). Repeats
   on Y draw reads in women too, so on GRCh38 their sex was mostly unclear (HG00097 at 30x: mean of Y
   0.059, limit 0.05; usual coverage 0.002). Of 1,270 women on GRCh38 25 stay unclear, whose coverage of X does not fit. Files with only parts of the genome no longer get a sex. Checked on 5,006

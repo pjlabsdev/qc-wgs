@@ -1,7 +1,7 @@
 //! Measures qc-wgs against truth that does not come from the tools it replaces, and writes the
 //! numbers of README and report to `validation/results`. See validation/README.md.
 use qc_wgs::fingerprint::{Build, Counts, Fingerprint, ancestry, panel_autosomal};
-use qc_wgs::relate::{Genotypes, Pair, Relation, compare};
+use qc_wgs::relate::{Genotypes, Pair, Relation, compare, with_foreign};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -238,12 +238,16 @@ const ROUNDS: u8 = 5;
 
 /// Real reads of two persons mixed in known shares: is the foreign share found? The truth is the
 /// share of bases at the sites that really came from the second person.
-fn mixtures(paths: &[&str], out: &str) -> Res<()> {
+fn mixtures(paths: &[&str], out: &str, name: &str) -> Res<()> {
     let people: Vec<Reads> = paths.iter().map(|p| reads(p)).collect::<Res<_>>()?;
     if people.iter().any(|p| p.contigs != people[0].contigs) {
         return Err("the files have different contigs".into());
     }
-    let depth: Vec<f64> = people.iter().map(|p| autosomal_bases(&drawn(p, 1.0, 0))).collect();
+    let pure: Vec<Fingerprint> = people.iter().map(|p| drawn(p, 1.0, 0)).collect();
+    let depth: Vec<f64> = pure.iter().map(autosomal_bases).collect();
+    let autosomal = panel_autosomal();
+    let genotypes = |f: &Fingerprint| Genotypes::parse(&f.genotype_string(10), |i| autosomal[i]);
+    let pure: Vec<Genotypes> = pure.iter().map(genotypes).collect();
     let mut jobs = Vec::new();
     for own in 0..people.len() {
         for foreign in (0..people.len()).filter(|f| *f != own) {
@@ -269,13 +273,18 @@ fn mixtures(paths: &[&str], out: &str) -> Res<()> {
             let most = l.iter().max_by(|a, b| a["anteil"].as_f64().unwrap_or(0.0).total_cmp(&b["anteil"].as_f64().unwrap_or(0.0)))?;
             most["population"].as_str().map(|s| s.to_string())
         });
-        (own, foreign, share, round, b / (a + b), found, one, origin, v["mediantiefe"].as_u64().unwrap_or(0))
+        let edge = |i: usize| v["verunreinigung"]["bereich"][i].as_f64().unwrap_or(f64::NAN);
+        (own, foreign, share, round, b / (a + b), found, one, origin, v["mediantiefe"].as_u64().unwrap_or(0), [edge(0), edge(1)], v["verunreinigung"]["verwandte"].clone(), [&pure[own], &pure[foreign]].map(|p| {
+            let mut r = compare(&genotypes(&f), p);
+            r.relation = with_foreign(r.relation, found);
+            r
+        }))
     });
-    let mut all = String::from("person\tforeign\tplanned\tround\ttrue\tfound\tfound_one_ancestry\tforeign_ancestry\tmedian_depth\n");
-    for (own, foreign, share, round, truth, found, one, origin, d) in &rows {
-        let _ = writeln!(all, "{}\t{}\t{share}\t{round}\t{truth:.5}\t{found:.5}\t{one:.5}\t{}\t{d}", people[*own].name, people[*foreign].name, origin.as_deref().unwrap_or("-"));
+    let mut all = String::from("person\tforeign\tplanned\tround\ttrue\tfound\tfound_one_ancestry\tforeign_ancestry\tmedian_depth\tfrom\tto\trelative\tfound_if_relative\trelative_gain\trelation_to_person\trelatedness_to_person\trelation_to_foreign\trelatedness_to_foreign\n");
+    for (own, foreign, share, round, truth, found, one, origin, d, [from, to], kin, [same, other]) in &rows {
+        let _ = writeln!(all, "{}\t{}\t{share}\t{round}\t{truth:.5}\t{found:.5}\t{one:.5}\t{}\t{d}\t{from:.5}\t{to:.5}\t{}\t{}\t{}\t{}\t{:.3}\t{}\t{:.3}", people[*own].name, people[*foreign].name, origin.as_deref().unwrap_or("-"), kin["deutung"].as_str().unwrap_or("-"), kin["anteil"], kin["log_likelihood_gewinn"], same.relation.key(), same.relatedness, other.relation.key(), other.relatedness);
     }
-    let mut sum = String::from("planned\tmixtures\tmean_error\tlargest_error\tmean_error_one_ancestry\tlargest_error_one_ancestry\n");
+    let mut sum = String::from("planned\tmixtures\tmean_error\tlargest_error\tmean_error_one_ancestry\tlargest_error_one_ancestry\trange_holds\ttaken_for_relative\n");
     for share in SHARES {
         let mixed: Vec<_> = rows.iter().filter(|r| r.2 == share).collect();
         let errors = |found: &dyn Fn(usize) -> f64| {
@@ -283,12 +292,14 @@ fn mixtures(paths: &[&str], out: &str) -> Res<()> {
             let largest = e.iter().fold(0.0, |a: f64, b| if b.abs() > a.abs() { *b } else { a });
             format!("{:.5}\t{largest:.5}", e.iter().sum::<f64>() / e.len() as f64)
         };
-        let _ = writeln!(sum, "{share}\t{}\t{}\t{}", mixed.len(), errors(&|i| mixed[i].5), errors(&|i| mixed[i].6));
+        // rounded to five digits like the range
+        let holds = mixed.iter().filter(|r| r.9[0] - 5e-6 <= r.4 && r.4 <= r.9[1] + 5e-6).count();
+        let _ = writeln!(sum, "{share}\t{}\t{}\t{}\t{holds}\t{}", mixed.len(), errors(&|i| mixed[i].5), errors(&|i| mixed[i].6), mixed.iter().filter(|r| r.10["deutung"] == "erkannt").count());
     }
     print!("{sum}");
     let out = std::path::Path::new(out);
-    std::fs::write(out.join("mixtures_all.tsv"), all).map_err(|e| e.to_string())?;
-    std::fs::write(out.join("mixtures.tsv"), sum).map_err(|e| e.to_string())
+    std::fs::write(out.join(format!("{name}_all.tsv")), all).map_err(|e| e.to_string())?;
+    std::fs::write(out.join(format!("{name}.tsv")), sum).map_err(|e| e.to_string())
 }
 
 /// The same files with fewer and fewer read pairs: does the foreign share stay, down to a depth of
@@ -439,8 +450,10 @@ fn main() {
         ["thinned", out, ref bams @ ..] if bams.len() > 1 => thinned(out, bams),
         ["sex", dir, ped, out] => sex::run(dir, ped, out),
         ["giab", dir, out] => giab::run(dir, out),
-        ["mixtures", out, ref bams @ ..] if bams.len() > 1 => mixtures(bams, out),
-        _ => Err("usage:\n  qc-wgs-validate thousand-genomes GENOTYPE_FOLDER PEDIGREE.txt OUT_FOLDER\n  qc-wgs-validate mixtures OUT_FOLDER A.bam B.bam [C.bam ...]\n  qc-wgs-validate coverage FILE.bam FILE.per-base.bed.gz OUT_FOLDER\n  qc-wgs-validate thinned OUT_FOLDER A.bam B.bam [C.bam ...]\n  qc-wgs-validate sex INDEX_FOLDER PEDIGREE.txt OUT_FOLDER\n  qc-wgs-validate giab FOLDER OUT_FOLDER\n  qc-wgs-validate originals FOLDER_WITH_BOTH_RESULTS OUT_FOLDER".into()),
+        ["mixtures", out, ref bams @ ..] if bams.len() > 1 => mixtures(bams, out, "mixtures"),
+        ["family", out, ref bams @ ..] if bams.len() > 1 => mixtures(bams, out, "family"),
+        ["unseen", out, ref bams @ ..] if bams.len() > 1 => mixtures(bams, out, "unseen"),
+        _ => Err("usage:\n  qc-wgs-validate thousand-genomes GENOTYPE_FOLDER PEDIGREE.txt OUT_FOLDER\n  qc-wgs-validate mixtures OUT_FOLDER A.bam B.bam [C.bam ...]\n  qc-wgs-validate family | unseen OUT_FOLDER A.bam B.bam [...] (as mixtures, other file names)\n  qc-wgs-validate coverage FILE.bam FILE.per-base.bed.gz OUT_FOLDER\n  qc-wgs-validate thinned OUT_FOLDER A.bam B.bam [C.bam ...]\n  qc-wgs-validate sex INDEX_FOLDER PEDIGREE.txt OUT_FOLDER\n  qc-wgs-validate giab FOLDER OUT_FOLDER\n  qc-wgs-validate originals FOLDER_WITH_BOTH_RESULTS OUT_FOLDER".into()),
     };
     if let Err(e) = r {
         eprintln!("{e}");

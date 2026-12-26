@@ -34,6 +34,7 @@ sentence to show. An argument can itself be such a text.
 | `mapped` | primary reads with a place | at least 95 % |
 | `duplicates` | flag 1024 among primary reads | at most 20 % |
 | `sex` | coverage of X and Y relative to the autosomes | |
+| `foreign-relative` | whether the foreign DNA is that of a close relative, or its share in that case | |
 | `foreign-dna` | common SNVs ([method](method.md)) | below 2 % |
 | `ancestry` | common SNVs | |
 | `read-quality` | bases of all primary reads | at least 80 % from Q30 |

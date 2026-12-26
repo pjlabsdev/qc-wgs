@@ -57,10 +57,16 @@ persons and share are improved in turn until the likelihood stays the same. This
 and the ancestry of the foreign DNA is given (`herkunft_fremd`), when it raises the log-likelihood
 by 20 or more; below that the estimate with one ancestry stays.
 
-The 95 % range covers chance in the counted bases. Below about 5x it is wide, and a statement on foreign
+The 95 % range covers chance in the counted bases and 3 % of the share for errors of the model. Below about 5x it is wide, and a statement on foreign
 DNA is marked as uncertain below 10x.
 
-A share of relatives comes out too low, because they carry many of the same alleles. In samples that
+Relatives carry many of the same alleles, so their DNA is not seen in full: 20 % of a parent came out as
+13 %. The share is therefore also estimated for a person who shares the alleles of a parent, a child or
+a sibling (`verwandte`). If that raises the log-likelihood by 10 or more, this share is used; it needs
+about 10 % foreign DNA. Below, the reads cannot tell (`moeglich`), and from 0.5 % on the report names both
+shares: for DNA of a relative it is about twice as high. `QC_WGS_RELATIVES=0` leaves this out.
+
+In samples that
 were sequenced together a share below 1 % is common and need not come from the laboratory: reads can
 be assigned to the wrong sample of the same run.
 

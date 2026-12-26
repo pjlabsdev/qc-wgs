@@ -122,9 +122,26 @@ fn classify(r: f64, ibs0: f64) -> Relation {
     }
 }
 
+/// From this share of foreign DNA in one of the samples on, only "the same person" is said.
+pub const MAX_FOREIGN: f64 = 0.05;
+
+/// The relation, given the larger share of foreign DNA in the two samples. Foreign alleles look like
+/// shared ones: a sample with 20 % of a stranger passes for the sibling of that stranger (60 of 60
+/// mixtures), with 10 % for a second-degree relative at worst; with 5 % the relatedness stays below 0.03.
+pub fn with_foreign(relation: Relation, foreign: f64) -> Relation {
+    if foreign > MAX_FOREIGN && relation != Relation::Same { Relation::Unknown } else { relation }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foreign_dna_makes_no_relatives() {
+        assert_eq!(with_foreign(Relation::Siblings, 0.2), Relation::Unknown);
+        assert_eq!(with_foreign(Relation::Same, 0.2), Relation::Same);
+        assert_eq!(with_foreign(Relation::ParentChild, 0.01), Relation::ParentChild);
+    }
 
     #[test]
     fn family_from_simulated_genotypes() {

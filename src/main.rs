@@ -346,7 +346,7 @@ fn relate_samples(args: &[String]) {
     runlog::header("relate", &std::env::args().collect::<Vec<_>>(), json!({"min_sites": relate::MIN_SITES}), a.rest.iter().map(|p| runlog::file_info(p)).collect(), json!({"site_table": PANEL_ID}));
     let step = runlog::begin("read");
     let autosomal = fingerprint::panel_autosomal();
-    let samples: Vec<(String, Genotypes, Value)> = a
+    let samples: Vec<(String, Genotypes, Value, f64)> = a
         .rest
         .iter()
         .map(|p| {
@@ -357,19 +357,26 @@ fn relate_samples(args: &[String]) {
                 errors::fail("QC-E022", &format!("{p}: site table {table} instead of {PANEL_ID}"));
             }
             let name = sample_name(&f, None, p.trim_end_matches(".json").trim_end_matches(".bamqc"));
-            (name, Genotypes::parse(gt, |i| autosomal[i]), f["abdeckung"]["geschlecht"]["deutung"].clone())
+            let v = &fp["verunreinigung"];
+            // if the reads cannot tell whether the foreign DNA is a relative's, the higher share counts
+            let relative = if v["verwandte"]["deutung"] == "ausgeschlossen" { 0.0 } else { v["verwandte"]["anteil"].as_f64().unwrap_or(0.0) };
+            let foreign = v["anteil"].as_f64().unwrap_or(0.0).max(relative);
+            (name, Genotypes::parse(gt, |i| autosomal[i]), f["abdeckung"]["geschlecht"]["deutung"].clone(), foreign)
         })
         .collect();
     step.end(json!({"samples": samples.len()}));
     let step = runlog::begin("compare");
     let mut tsv = String::from("sample_a\tsample_b\trelatedness\trelation\tsites\tibs0\tibs2\tshared_hets\thets_a\thets_b\n");
     let mut pairs = Vec::new();
-    for (i, (na, x, _)) in samples.iter().enumerate() {
-        for (nb, y, _) in &samples[i + 1..] {
-            let p = relate::compare(x, y);
+    let check_foreign = std::env::var("QC_WGS_RELATE_FOREIGN").map_or(true, |v| v != "0");
+    for (i, (na, x, _, fa)) in samples.iter().enumerate() {
+        for (nb, y, _, fb) in &samples[i + 1..] {
+            let mut p = relate::compare(x, y);
+            let foreign = if check_foreign { fa.max(*fb) } else { 0.0 };
+            p.relation = relate::with_foreign(p.relation, foreign);
             tsv += &format!("{na}\t{nb}\t{:.4}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", p.relatedness, p.relation.key(), p.sites, p.ibs0, p.ibs2, p.shared_hets, p.hets_a, p.hets_b);
             let v = json!({"a": na, "b": nb, "relatedness": (p.relatedness * 1e4).round() / 1e4, "relation": p.relation.key(), "sites": p.sites, "ibs0": p.ibs0, "ibs2": p.ibs2, "shared_hets": p.shared_hets, "hets_a": p.hets_a, "hets_b": p.hets_b});
-            runlog::decision("compare", &format!("{na} {nb}"), p.relation.key(), &format!("relatedness {:.3} from {} sites, {} with opposite homozygotes", p.relatedness, p.sites, p.ibs0), v.clone());
+            runlog::decision("compare", &format!("{na} {nb}"), p.relation.key(), &format!("relatedness {:.3} from {} sites, {} with opposite homozygotes, up to {:.1} % foreign DNA", p.relatedness, p.sites, p.ibs0, 100.0 * fa.max(*fb)), v.clone());
             println!("{na}\t{nb}\t{:.3}\t{}", p.relatedness, p.relation.key());
             pairs.push(v);
         }
@@ -377,7 +384,7 @@ fn relate_samples(args: &[String]) {
     step.end(json!({"pairs": pairs.len()}));
     let doc = json!({"schema": "genome.relate.v1", "tool": "qc-wgs", "version": env!("CARGO_PKG_VERSION"), "result": {
         "site_table": PANEL_ID,
-        "samples": samples.iter().map(|(n, g, sex)| json!({"name": n, "sites_called": g.called, "hets": g.hets, "sex": sex})).collect::<Vec<_>>(),
+        "samples": samples.iter().map(|(n, g, sex, foreign)| json!({"name": n, "sites_called": g.called, "hets": g.hets, "sex": sex, "foreign": foreign})).collect::<Vec<_>>(),
         "pairs": pairs,
     }});
     write(&format!("{out}.relate.tsv"), tsv.as_bytes());

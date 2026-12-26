@@ -460,7 +460,7 @@ fn result_tab(l: &Lang, facts: &Value, part: &Value) -> String {
         card(if known("foreign-dna") { l.pct(&facts["fingerabdruck"]["verunreinigung"]["anteil"], 2) } else { "-".into() }, l.t("fremde DNA", "foreign DNA"), bad("foreign"));
     }
     card(l.pct(&facts["qualitaet"]["anteil_q30"], 1), l.t("der Basen ab Q30", "of bases from Q30"), bad("q30"));
-    let tel = facts["lesequalitaet"]["telomer"]["laenge_kb"].as_f64();
+    let tel = facts["lesequalitaet"]["telomer"]["laenge_kb"].as_f64().filter(|_| facts["abdeckung"]["geschlecht"]["deutung"] != "unbekannt");
     card(tel.map_or("-".into(), |k| format!("{} kb", l.num(k, 2))), l.t("Telomerlänge (Schätzung)", "telomere length (estimate)"), false);
     let mut o = format!("<div class=\"cards\">{o}</div>");
 
@@ -524,7 +524,15 @@ fn details_tab(l: &Lang, facts: &Value, part: &Value) -> String {
         if v.is_object() {
             rows.push(vec![l.t("Fremde DNA", "Foreign DNA").into(), l.pct(&v["anteil"], 2), format!("{} {}; {} {}; {} {}", l.int(&v["an_herkunft_angepasst"]["stellen"]), l.t("Stellen", "sites"), l.t("Abstand der Log-Likelihood zu 0 %", "log-likelihood distance to 0 %"), l.num(f(&v["an_herkunft_angepasst"]["log_likelihood_abstand"]), 1), l.t("Lesefehler", "read error"), l.pct(&v["lesefehler"], 3))]);
             if v["bereich"].is_array() {
-                rows.push(vec![l.t("Fremde DNA, 95-%-Bereich", "Foreign DNA, 95 % range").into(), format!("{} {} {}", l.pct(&v["bereich"][0], 2), l.t("bis", "to"), l.pct(&v["bereich"][1], 2)), l.t("nur Zufall der gezählten Basen; DNA von Verwandten fällt zu niedrig aus", "chance in the counted bases only; DNA of relatives comes out too low").into()]);
+                rows.push(vec![l.t("Fremde DNA, 95-%-Bereich", "Foreign DNA, 95 % range").into(), format!("{} {} {}", l.pct(&v["bereich"][0], 2), l.t("bis", "to"), l.pct(&v["bereich"][1], 2)), l.t("Zufall der gezählten Basen und 3 % des Werts für das Modell", "chance in the counted bases and 3 % of the value for the model").into()]);
+            }
+            let kin = &v["verwandte"];
+            if kin.is_object() {
+                rows.push(vec![l.t("Fremde DNA, falls von Elternteil, Kind oder Geschwistern", "Foreign DNA if from a parent, child or sibling").into(), l.pct(&kin["anteil"], 2), format!("{}; {} {}", match kin["deutung"].as_str() {
+                    Some("erkannt") => l.t("die Genotypen sprechen für einen nahen Verwandten", "the genotypes point to a close relative"),
+                    Some("moeglich") => l.t("an den Reads nicht zu unterscheiden", "the reads cannot tell"),
+                    _ => l.t("die Genotypen sprechen dagegen", "the genotypes speak against it"),
+                }, l.t("Abstand der Log-Likelihood", "log-likelihood distance"), l.num(f(&kin["log_likelihood_gewinn"]), 1))]);
             }
             let most = list(&v["mit_zwei_herkuenften"]["herkunft_fremd"]).iter().max_by(|a, b| f(&a["anteil"]).total_cmp(&f(&b["anteil"])));
             if let Some(m) = most {

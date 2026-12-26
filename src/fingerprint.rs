@@ -538,23 +538,52 @@ pub fn contamination(
     err: f64,
     max_depth: u32,
 ) -> Contamination {
-    let picked: Vec<(u32, u32, f64)> = counts
+    contamination_by(UNRELATED, counts, af, use_site, err, max_depth)
+}
+
+/// Verwandtschaft als Anteile des Genoms, auf denen zwei Menschen kein, ein oder beide Allele
+/// vom selben Vorfahren haben.
+pub type Kin = [f64; 3];
+pub const UNRELATED: Kin = [1.0, 0.0, 0.0];
+pub const PARENT_CHILD: Kin = [0.0, 1.0, 0.0];
+pub const SIBLINGS: Kin = [0.25, 0.5, 0.25];
+
+/// Wahrscheinlichkeit der Genotypen beider Menschen (Zahl der Alt-Allele) bei Allelfrequenz `p`.
+fn together(p: f64, kin: Kin) -> [[f64; 3]; 3] {
+    let q = 1.0 - p;
+    let one = [q * q, 2.0 * p * q, p * p];
+    let shared = [[q * q * q, q * q * p, 0.0], [q * q * p, p * q, p * p * q], [0.0, p * p * q, p * p * p]];
+    std::array::from_fn(|g| std::array::from_fn(|h| {
+        kin[0] * one[g] * one[h] + kin[1] * shared[g][h] + if g == h { kin[2] * one[g] } else { 0.0 }
+    }))
+}
+
+/// Wie [`contamination`], wenn die fremde DNA von einem Menschen dieser Verwandtschaft stammt.
+/// Geteilte Allele sind nicht als fremd zu sehen; ohne dieses Wissen kommt der Anteil eines
+/// Elternteils deshalb viel zu niedrig heraus (HG002 mit 20 % eines Elternteils: etwa 15 %).
+pub fn contamination_by(
+    kin: Kin,
+    counts: &[Counts],
+    af: impl Fn(usize) -> f64,
+    use_site: impl Fn(usize) -> bool,
+    err: f64,
+    max_depth: u32,
+) -> Contamination {
+    let picked: Vec<(u32, u32, [[f64; 3]; 3])> = counts
         .iter()
         .enumerate()
         .filter(|(i, c)| use_site(*i) && c.depth() > 0 && c.depth() <= max_depth)
-        .map(|(i, c)| (c.reference, c.alt, af(i).clamp(1e-4, 1.0 - 1e-4)))
+        .map(|(i, c)| (c.reference, c.alt, together(af(i).clamp(1e-4, 1.0 - 1e-4), kin)))
         .collect();
     let log_lik = |alpha: f64| -> f64 {
         let mut total = 0.0;
-        for &(r, a, p) in &picked {
-            let q = 1.0 - p;
-            let prior = [q * q, 2.0 * p * q, p * p];
+        for &(r, a, ref prior) in &picked {
             let mut site = 0.0;
-            for (g, pg) in prior.iter().enumerate() {
-                for (h, ph) in prior.iter().enumerate() {
+            for (g, row) in prior.iter().enumerate() {
+                for (h, both) in row.iter().enumerate() {
                     let frac = (1.0 - alpha) * g as f64 / 2.0 + alpha * h as f64 / 2.0;
                     let pa = frac * (1.0 - err) + (1.0 - frac) * err;
-                    site += pg * ph * pa.powi(a as i32) * (1.0 - pa).powi(r as i32);
+                    site += both * pa.powi(a as i32) * (1.0 - pa).powi(r as i32);
                 }
             }
             total += site.max(1e-300).ln();
@@ -890,6 +919,35 @@ mod tests {
         assert_eq!(count(&[mate(b'a', 0, 7, 30, b"AAAAATAA"), mate(b'a', 7, 0, 30, b"AAACAA")]), (0, 1, 0));
         // zwei Fragmente
         assert_eq!(count(&[mate(b'a', 0, 2, 30, b"AAAAATAA"), mate(b'b', 0, 2, 30, b"AAAAACAA"), mate(b'b', 2, 0, 30, b"AAACAA"), mate(b'a', 2, 0, 30, b"AAATAA")]), (1, 1, 0));
+    }
+
+    /// 20 % fremde DNA, 30 Reads je Stelle: Beim Elternteil gewinnt das Modell für Verwandte und
+    /// trifft den Anteil, bei einem Fremden das andere.
+    #[test]
+    fn foreign_dna_of_a_parent() {
+        let mut x = 88172645463325252u64;
+        let mut coin = |p: f64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            ((x >> 11) as f64 / (1u64 << 53) as f64) < p
+        };
+        for parent in [true, false] {
+            let counts: Vec<Counts> = (0..6000).map(|_| {
+                let own = [coin(0.4), coin(0.4)];
+                let other = [if parent { own[0] } else { coin(0.4) }, coin(0.4)];
+                let share = |g: [bool; 2]| (g[0] as u8 + g[1] as u8) as f64 / 2.0;
+                let frac = 0.8 * share(own) + 0.2 * share(other);
+                let alt = (0..30).filter(|_| coin(frac)).count() as u32;
+                Counts { reference: 30 - alt, alt, other: 0 }
+            }).collect();
+            let by = |kin| contamination_by(kin, &counts, |_| 0.4, |_| true, 1e-4, 100);
+            let (stranger, family) = (by(UNRELATED), by(PARENT_CHILD));
+            assert_eq!(family.log_lik > stranger.log_lik + 10.0, parent);
+            let found = if parent { family.alpha } else { stranger.alpha };
+            assert!((found - 0.2).abs() < 0.01, "{parent} {found}");
+            assert!(!parent || stranger.alpha < 0.16, "{stranger:?}");
+        }
     }
 
     /// Zwei Reads je Stelle, keine fremde DNA, eine Person der zweiten Gruppe: Die Gruppe wird

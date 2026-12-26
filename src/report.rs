@@ -14,6 +14,8 @@ pub const MIN_MAPPED: f64 = 0.95;
 pub const MAX_DUPLICATES: f64 = 0.20;
 pub const MAX_FOREIGN: f64 = 0.02;
 pub const MIN_Q30: f64 = 0.80;
+/// from this share on (%) the report says what it would be from a close relative
+pub const SHOW_RELATIVE: f64 = 0.5;
 /// fewest fingerprint sites and median depth for a statement on foreign DNA and ancestry
 pub const MIN_SITES: u64 = 5000;
 pub const MIN_SITE_DEPTH: u64 = 10;
@@ -39,11 +41,14 @@ const MSG: &[(&str, &str, &str)] = &[
     ("sex-none", "Geschlechtschromosomen nicht bestimmbar: Die Reads decken die Autosomen nicht oder nur in Ausschnitten ab", "Sex chromosomes cannot be determined: the reads cover the autosomes not at all or only in parts"),
     ("foreign", "Geschätzter Anteil fremder DNA: { $share } % ({ $sites } Stellen)", "Estimated share of foreign DNA: { $share } % ({ $sites } sites)"),
     ("foreign-range", "Geschätzter Anteil fremder DNA: { $share } % (wahrscheinlich { $from } bis { $to } %; { $sites } Stellen)", "Estimated share of foreign DNA: { $share } % (probably { $from } to { $to } %; { $sites } sites)"),
+    ("foreign-relative", "Die fremde DNA stammt wahrscheinlich von einem nahen Verwandten (Elternteil, Kind oder Geschwister)", "The foreign DNA probably comes from a close relative (parent, child or sibling)"),
+    ("foreign-if-relative", "Stammt die fremde DNA von Elternteil, Kind oder Geschwistern, sind es etwa { $share } % ({ $from } bis { $to } %)", "If the foreign DNA comes from a parent, child or sibling, it is about { $share } % ({ $from } to { $to } %)"),
     ("foreign-none", "Fremde DNA nicht bestimmbar: zu wenige Stellen mit genug Reads ({ $sites })", "Foreign DNA cannot be determined: too few sites with enough reads ({ $sites })"),
     ("ancestry", "Genetische Ähnlichkeit zu den Vergleichsgruppen: { $list }", "Genetic similarity to the reference groups: { $list }"),
     ("ancestry-none", "Herkunft nicht bestimmbar: zu wenige Stellen mit genug Reads", "Ancestry cannot be determined: too few sites with enough reads"),
     ("panel-none", "Fremde DNA und Herkunft nicht bestimmt: Das Referenzgenom ist weder GRCh38 noch GRCh37", "Foreign DNA and ancestry not determined: the reference genome is neither GRCh38 nor GRCh37"),
     ("read-quality", "{ $q30 } % der Basen haben eine Qualität von mindestens Q30", "{ $q30 } % of the bases have a quality of at least Q30"),
+    ("telomere-none", "Telomerlänge nicht bestimmbar: Die Reads decken nur Ausschnitte des Genoms ab", "Telomere length cannot be determined: the reads cover only parts of the genome"),
     ("telomere", "Geschätzte Telomerlänge: { $kb } kb (nur zum Vergleich zwischen Proben gleicher Machart)", "Estimated telomere length: { $kb } kb (only to compare samples made the same way)"),
     ("pop-afr", "Afrika", "African"),
     ("pop-amr", "Amerika (gemischt)", "admixed American"),
@@ -78,6 +83,7 @@ const MSG: &[(&str, &str, &str)] = &[
     ("qc-foreign", "Fremde DNA (%)", "Foreign DNA (%)"),
     ("qc-below", "unter { $x } %", "below { $x } %"),
     ("qc-q30", "Basen ab Q30 (%)", "Bases from Q30 (%)"),
+    ("mean-relative", "Stammt die fremde DNA von einem nahen Verwandten, liegt ihr Anteil bei { $x } % oder darüber, und falsche heterozygote Varianten sind möglich.", "If the foreign DNA comes from a close relative, its share is { $x } % or more, and false heterozygous variants are possible."),
     ("mean-foreign", "Ab etwa 2 % fremder DNA entstehen falsche heterozygote Varianten. Mögliche Ursachen sind Vermischung im Labor oder eine Transplantation oder Transfusion.", "From about 2 % foreign DNA on, false heterozygous variants appear. Possible causes are mixing in the laboratory, or a transplant or transfusion."),
     ("mean-coverage", "Unter 20x fehlen heterozygote Varianten merklich häufiger.", "Below 20x, heterozygous variants are missed noticeably more often."),
     ("mean-good", "Die geprüften Kennzahlen liegen im üblichen Bereich für die Auswertung eines ganzen Genoms.", "The checked figures lie in the usual range for the analysis of a whole genome."),
@@ -209,6 +215,17 @@ pub fn build(f: &Value, o: &Origin) -> Value {
                     _ => tx("foreign", json!({"share": share, "sites": sites})),
                 };
                 add("foreign-dna", text, level, "fingerabdruck.verunreinigung");
+                let kin = &v["verwandte"];
+                let of_kin = percent(&kin["anteil"], 2).unwrap_or(0.0);
+                if kin["deutung"] == "erkannt" {
+                    add("foreign-relative", tx("foreign-relative", json!({})), "partial", "fingerabdruck.verunreinigung.verwandte");
+                } else if kin["deutung"] == "moeglich" && of_kin >= SHOW_RELATIVE {
+                    let args = json!({"share": of_kin, "from": percent(&kin["bereich"][0], 2), "to": percent(&kin["bereich"][1], 2)});
+                    add("foreign-relative", tx("foreign-if-relative", args), "partial", "fingerabdruck.verunreinigung.verwandte");
+                    if share < 100.0 * MAX_FOREIGN && of_kin >= 100.0 * MAX_FOREIGN {
+                        meaning.push(tx("mean-relative", json!({"x": 100.0 * MAX_FOREIGN})));
+                    }
+                }
                 check("foreign", share, share < 100.0 * MAX_FOREIGN, tx("qc-below", json!({"x": 100.0 * MAX_FOREIGN})));
                 if share >= 100.0 * MAX_FOREIGN {
                     meaning.push(tx("mean-foreign", json!({})));
@@ -273,7 +290,12 @@ pub fn build(f: &Value, o: &Origin) -> Value {
         check("q30", q, q >= 100.0 * MIN_Q30, tx("qc-least", json!({"x": 100.0 * MIN_Q30})));
     }
     if let Some(kb) = f["lesequalitaet"]["telomer"]["laenge_kb"].as_f64() {
-        add("telomere", tx("telomere", json!({"kb": round(kb, 2)})), "partial", "lesequalitaet.telomer");
+        // the length is relative to all reads of a whole genome
+        if passed.is_object() && f["abdeckung"]["geschlecht"]["deutung"] == "unbekannt" {
+            add("telomere", tx("telomere-none", json!({})), "none", "lesequalitaet.telomer");
+        } else {
+            add("telomere", tx("telomere", json!({"kb": round(kb, 2)})), "partial", "lesequalitaet.telomer");
+        }
     }
     if !passed.is_object() {
         let n: u64 = f["lesequalitaet"]["reads"].as_array().into_iter().flatten().filter_map(|m| m["reads"].as_u64()).sum();

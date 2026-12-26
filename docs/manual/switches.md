@@ -11,6 +11,8 @@
 | `QC_WGS_THIRD_ALLELE` | on | `0`: a third allele is not looked for; such sites are used for foreign DNA and the read error rate |
 | `QC_WGS_ANCESTRY` | on | `0`: the ancestry comes only from finished genotypes, from 10 bases on |
 | `QC_WGS_SEX` | on | `0`: sex from the mean coverage of X and Y, also for files with parts of the genome |
+| `QC_WGS_RELATIVES` | on | `0`: foreign DNA is not tested for a parent, child or sibling |
+| `QC_WGS_RELATE_FOREIGN` | on | `0`: `relate` names relatives also for samples with more than 5 % foreign DNA |
 | `QC_WGS_GENOTYPE` | on | `0`: genotypes by fixed limits of the allele share (0.15, 0.2, 0.8, 0.85) |
 | `QC_WGS_ALL_SITES` | off | `1`: the 8 unreliable sites of the table count too |
 | `QC_WGS_TRACE` | none | subjects followed in the run log, as `--trace` |
