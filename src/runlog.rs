@@ -188,6 +188,7 @@ pub const KNOBS: &[(&str, &str)] = &[
     ("QC_WGS_THIRD_ALLELE", "on (0: a third allele is not looked for)"),
     ("QC_WGS_ANCESTRY", "on (0: ancestry only from finished genotypes)"),
     ("QC_WGS_SEX", "on (0: sex from the mean coverage of X and Y)"),
+    ("QC_WGS_LOST_READS", "on (0: sites where many reads also fit elsewhere count too)"),
     ("QC_WGS_RELATE_FOREIGN", "on (0: relate names relatives in spite of foreign DNA)"),
     ("QC_WGS_RELATIVES", "on (0: foreign DNA is not tested for a close relative)"),
     ("QC_WGS_GENOTYPE", "on (0: genotypes by fixed limits of the allele share)"),

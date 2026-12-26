@@ -1,0 +1,7 @@
+file	rule	depth	sites	right	wrong	open	foreign	from	to
+hifi	qc-wgs	41	4226	4221	0	5	0.001	0.00067	0.00141
+hifi	QC_WGS_LOST_READS=0	41	4226	4221	0	5	-	-	-
+element	qc-wgs	82	2967	2956	0	11	0.0	0.0	0.00005
+element	QC_WGS_LOST_READS=0	82	2967	2967	0	0	-	-	-
+bgi	qc-wgs	103	2963	2851	0	112	0.00059	0.00034	0.0009
+bgi	QC_WGS_LOST_READS=0	103	2963	2889	10	64	-	-	-

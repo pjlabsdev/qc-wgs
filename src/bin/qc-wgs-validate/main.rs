@@ -450,10 +450,11 @@ fn main() {
         ["thinned", out, ref bams @ ..] if bams.len() > 1 => thinned(out, bams),
         ["sex", dir, ped, out] => sex::run(dir, ped, out),
         ["giab", dir, out] => giab::run(dir, out),
+        ["platforms", dir, out, ref bams @ ..] if !bams.is_empty() => giab::platforms(dir, out, bams),
         ["mixtures", out, ref bams @ ..] if bams.len() > 1 => mixtures(bams, out, "mixtures"),
         ["family", out, ref bams @ ..] if bams.len() > 1 => mixtures(bams, out, "family"),
         ["unseen", out, ref bams @ ..] if bams.len() > 1 => mixtures(bams, out, "unseen"),
-        _ => Err("usage:\n  qc-wgs-validate thousand-genomes GENOTYPE_FOLDER PEDIGREE.txt OUT_FOLDER\n  qc-wgs-validate mixtures OUT_FOLDER A.bam B.bam [C.bam ...]\n  qc-wgs-validate family | unseen OUT_FOLDER A.bam B.bam [...] (as mixtures, other file names)\n  qc-wgs-validate coverage FILE.bam FILE.per-base.bed.gz OUT_FOLDER\n  qc-wgs-validate thinned OUT_FOLDER A.bam B.bam [C.bam ...]\n  qc-wgs-validate sex INDEX_FOLDER PEDIGREE.txt OUT_FOLDER\n  qc-wgs-validate giab FOLDER OUT_FOLDER\n  qc-wgs-validate originals FOLDER_WITH_BOTH_RESULTS OUT_FOLDER".into()),
+        _ => Err("usage:\n  qc-wgs-validate thousand-genomes GENOTYPE_FOLDER PEDIGREE.txt OUT_FOLDER\n  qc-wgs-validate mixtures OUT_FOLDER A.bam B.bam [C.bam ...]\n  qc-wgs-validate family | unseen OUT_FOLDER A.bam B.bam [...] (as mixtures, other file names)\n  qc-wgs-validate coverage FILE.bam FILE.per-base.bed.gz OUT_FOLDER\n  qc-wgs-validate thinned OUT_FOLDER A.bam B.bam [C.bam ...]\n  qc-wgs-validate sex INDEX_FOLDER PEDIGREE.txt OUT_FOLDER\n  qc-wgs-validate giab FOLDER OUT_FOLDER\n  qc-wgs-validate platforms GIAB_FOLDER OUT_FOLDER HG002.bam [...]\n  qc-wgs-validate originals FOLDER_WITH_BOTH_RESULTS OUT_FOLDER".into()),
     };
     if let Err(e) = r {
         eprintln!("{e}");

@@ -19,6 +19,9 @@ pub const PANEL_ID: &str = "gnomad41-12721";
 /// `tools/lift_panel.py`).
 pub const PANEL_GRCH37: &str = include_str!("../data/sites_grch37.tsv");
 
+/// Orte der ALT- und Patch-Sequenzen auf den Chromosomen von GRCh38.
+const ALT_REGIONS: &str = include_str!("../data/alt_regions_grch38.tsv");
+
 /// Referenzgenom, an den Längen von Chromosom 1 und 2 erkannt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Build {
@@ -100,6 +103,8 @@ pub struct Fingerprint {
     /// Namen der Populationen aus dem Kopf der Tabelle.
     pub populations: Vec<String>,
     pub counts: Vec<Counts>,
+    /// Je Stelle: Reads, die nur wegen ihrer MAPQ nicht zählen.
+    pub low: Vec<u32>,
     /// Je Stelle ihr Platz in der Tabelle, aus der sie kommt.
     pub order: Vec<usize>,
     /// Je Contig-Nummer der BAM: Bereich der Stellen in `sites` (nach Ort sortiert).
@@ -236,7 +241,11 @@ impl Fingerprint {
     /// davon, wie die BAM ihre Contigs ordnet: So lassen sich Proben vergleichen.
     pub fn genotype_string(&self, min_depth: u32) -> String {
         let mut out = vec![b'.'; self.sites.len()];
+        let lost = self.lost();
         for (i, c) in self.counts.iter().enumerate() {
+            if lost[i] {
+                continue;
+            }
             out[self.order[i]] = match c.genotype(min_depth) {
                 Genotype::HomRef => b'0',
                 Genotype::Het => b'1',
@@ -245,6 +254,36 @@ impl Fingerprint {
             };
         }
         String::from_utf8(out).expect("ASCII")
+    }
+
+    /// Stellen, an denen Reads eines Allels fehlen können, weil sie auch anderswo passen. Dort sieht
+    /// eine gemischte Stelle reinerbig aus, obwohl die gezählten Basen eindeutig sind.
+    ///
+    /// Einzelne Stellen: mehr als 15 % der Reads haben eine zu kleine MAPQ. Dazu alle Orte mit
+    /// ALT- oder Patch-Sequenz, wenn die Datei ohne Rücksicht auf diese ausgerichtet ist: Reads des
+    /// einen Allels liegen dann auf der Zusatzsequenz, oft mit hoher MAPQ. Zu erkennen ist das
+    /// daran, dass an einem Fünftel dieser Orte die meisten Reads eine zu kleine MAPQ haben (gemessen
+    /// 69 von 109 Orten, in zwölf richtig ausgerichteten Dateien höchstens einer). In einer solchen
+    /// Datei von HG002 (BGISEQ, 100x) waren 10 von 2.899 Genotypen falsch.
+    /// `QC_WGS_LOST_READS=0`: nicht prüfen.
+    pub fn lost(&self) -> Vec<bool> {
+        if std::env::var("QC_WGS_LOST_READS").is_ok_and(|v| v == "0") {
+            return vec![false; self.sites.len()];
+        }
+        let share = |i: usize| self.low[i] as f64 / (self.low[i] + self.counts[i].depth() + self.counts[i].other).max(1) as f64;
+        let in_alt = panel_alt();
+        let alt: Vec<usize> = if in_alt.len() == self.sites.len() {
+            (0..self.sites.len()).filter(|&i| in_alt[self.order[i]]).collect()
+        } else {
+            Vec::new()
+        };
+        let covered = alt.iter().filter(|&&i| self.low[i] + self.counts[i].depth() >= 5).count();
+        let elsewhere = alt.iter().filter(|&&i| self.low[i] + self.counts[i].depth() >= 5 && share(i) > 0.5).count();
+        let mut lost: Vec<bool> = (0..self.sites.len()).map(|i| share(i) > 0.15).collect();
+        if covered >= 10 && 5 * elsewhere >= covered {
+            alt.iter().for_each(|&i| lost[i] = true);
+        }
+        lost
     }
 
     /// Ordnet die Stellen den Contigs der BAM zu (Namen mit oder ohne `chr`). Stellen auf
@@ -277,6 +316,7 @@ impl Fingerprint {
         let cursor = by_tid.iter().map(|r| r.0).collect();
         Fingerprint {
             counts: vec![Counts::default(); sites.len()],
+            low: vec![0; sites.len()],
             sites,
             order,
             populations,
@@ -295,6 +335,7 @@ impl Fingerprint {
             a.alt += b.alt;
             a.other += b.other;
         }
+        self.low.iter_mut().zip(&o.low).for_each(|(a, b)| *a += b);
     }
 
     /// Zählt einen rohen Datensatz (ohne Längenfeld). Die Sätze müssen nach Ort sortiert kommen.
@@ -312,10 +353,10 @@ impl Fingerprint {
         if tid < 0
             || pos < 0
             || flag & (UNMAPPED | SECONDARY | QC_FAIL | DUPLICATE | SUPPLEMENTARY) != 0
-            || rec[9] < MIN_MAPQ
         {
             return;
         }
+        let low = rec[9] < MIN_MAPQ;
         let t = tid as usize;
         let Some(&(_, end)) = self.by_tid.get(t) else {
             return;
@@ -358,7 +399,9 @@ impl Fingerprint {
                     let block_end = ref_at + len;
                     while k < end && self.sites[k].pos < block_end {
                         let s = &self.sites[k];
-                        if s.pos >= ref_at {
+                        if low {
+                            self.low[k] += (s.pos >= ref_at) as u32;
+                        } else if s.pos >= ref_at {
                             let q = query_at + (s.pos - ref_at) as usize;
                             if rec[qual_at + q] >= MIN_BASEQ {
                                 let byte = rec[seq_at + q / 2];
@@ -830,6 +873,23 @@ pub fn panel_autosomal() -> Vec<bool> {
     Fingerprint::parse(PANEL).expect("mitgelieferte Tabelle ist gültig").0.iter().map(|s| is_autosome(&s.contig)).collect()
 }
 
+/// Which entries of the built-in table lie where GRCh38 has an ALT or patch sequence as well.
+fn panel_alt() -> &'static [bool] {
+    static ALT: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+    ALT.get_or_init(|| {
+        let regions: Vec<(&str, u64, u64)> = ALT_REGIONS
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let mut c = l.split('\t');
+                Some((c.next()?, c.next()?.parse().ok()?, c.next()?.parse().ok()?))
+            })
+            .collect();
+        let sites = Fingerprint::parse(PANEL).expect("mitgelieferte Tabelle ist gültig").0;
+        sites.iter().map(|s| regions.iter().any(|r| r.0 == s.contig && (r.1..=r.2).contains(&(s.pos + 1)))).collect()
+    })
+}
+
 /// Chromosom 1 bis 22 (mit oder ohne `chr`).
 pub fn is_autosome(name: &str) -> bool {
     let n = name.strip_prefix("chr").unwrap_or(name);
@@ -919,6 +979,32 @@ mod tests {
         assert_eq!(count(&[mate(b'a', 0, 7, 30, b"AAAAATAA"), mate(b'a', 7, 0, 30, b"AAACAA")]), (0, 1, 0));
         // zwei Fragmente
         assert_eq!(count(&[mate(b'a', 0, 2, 30, b"AAAAATAA"), mate(b'b', 0, 2, 30, b"AAAAACAA"), mate(b'b', 2, 0, 30, b"AAACAA"), mate(b'a', 2, 0, 30, b"AAATAA")]), (1, 1, 0));
+    }
+
+    /// Reads mit zu kleiner MAPQ zählen nicht, machen die Stelle aber offen; fehlen sie an vielen
+    /// Orten mit ALT-Sequenz, bleiben alle diese Orte offen, auch die mit lauter guten Reads.
+    #[test]
+    fn sites_with_lost_reads_stay_open() {
+        let mut f = fp();
+        (0..20).for_each(|_| f.push(&record(0, 0, 0, 60, &[(8, 0)], b"AAAAACAA")));
+        assert_eq!(f.genotype_string(10), "00");
+        // drei Reads anderswo gesehen: 3 von 23 sind noch zu wenige, bei vier ist die Stelle offen
+        (0..3).for_each(|_| f.push(&record(0, 4, 0, 0, &[(4, 0)], b"ATAA")));
+        assert_eq!((f.genotype_string(10).as_str(), f.low[0], f.low[1]), ("00", 0, 3));
+        f.push(&record(0, 4, 0, 0, &[(4, 0)], b"ATAA"));
+        assert_eq!((f.genotype_string(10).as_str(), f.counts[1].alt), ("0.", 0));
+
+        let names: Vec<String> = (1..=22).map(|c| format!("chr{c}")).collect();
+        let mut f = Fingerprint::builtin_for(&names, Build::Grch38);
+        f.counts.iter_mut().for_each(|c| c.reference = 30);
+        assert!(f.lost().iter().all(|l| !l));
+        let alt: Vec<usize> = (0..f.sites.len()).filter(|&i| panel_alt()[f.order[i]]).collect();
+        assert_eq!(alt.len(), 457);
+        let some = alt.len() / 5 + 1;
+        alt.iter().take(some).for_each(|&i| f.low[i] = 40);
+        let lost = f.lost();
+        assert!(alt.iter().all(|&i| lost[i]));
+        assert_eq!(lost.iter().filter(|l| **l).count(), 457);
     }
 
     /// 20 % fremde DNA, 30 Reads je Stelle: Beim Elternteil gewinnt das Modell für Verwandte und

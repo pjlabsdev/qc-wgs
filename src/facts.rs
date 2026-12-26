@@ -111,8 +111,9 @@ pub fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
     let n = fp.sites.len();
     let (mut auto_called, mut auto_het, mut x_called, mut x_het) = (0u64, 0u64, 0u64, 0u64);
     let mut depths: Vec<u32> = Vec::with_capacity(n);
-    for (site, c) in fp.sites.iter().zip(&fp.counts) {
-        let g = c.genotype(FP_MIN_DEPTH);
+    let lost = fp.lost();
+    for (i, (site, c)) in fp.sites.iter().zip(&fp.counts).enumerate() {
+        let g = if lost[i] { Genotype::Unknown } else { c.genotype(FP_MIN_DEPTH) };
         let auto = is_autosome(&site.contig);
         // Nur Stellen mit Reads: Bei einer Teil-BAM (eine Region, ein Ausschnitt) läge der
         // Median sonst bei 0, und die Höchsttiefe würfe fast alle Stellen weg.
@@ -145,7 +146,7 @@ pub fn fingerprint_json(fp: &crate::fingerprint::Fingerprint) -> Value {
     // Lesefehler zu viel im Modell fehlt beim fremden Anteil (QC_WGS_THIRD_ALLELE=0: wie bis 0.2.0).
     let keep_third = std::env::var("QC_WGS_THIRD_ALLELE").is_ok_and(|v| v == "0");
     let third = |i: usize| !keep_third && fp.counts[i].third_allele();
-    let use_site = |i: usize| is_autosome(&fp.sites[i].contig) && !third(i);
+    let use_site = |i: usize| is_autosome(&fp.sites[i].contig) && !third(i) && !lost[i];
     let (mut other, mut all) = (0u64, 0u64);
     for (i, c) in fp.counts.iter().enumerate() {
         if use_site(i) && c.depth() <= max_depth {

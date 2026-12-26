@@ -60,6 +60,60 @@ fn benchmark(dir: &Path, name: &str, fp: &Fingerprint) -> Res<Option<Vec<Option<
     Ok(Some(out))
 }
 
+/// Genotypes as the program gives them; without `lost` also where reads of one allele may be missing.
+fn genotypes_of(fp: &Fingerprint, lost: bool) -> Vec<Option<u8>> {
+    let gone = fp.lost();
+    fp.counts.iter().zip(gone).map(|(c, gone)| if lost && gone { None } else { number(c.genotype(MIN_DEPTH)) }).collect()
+}
+
+/// Right, wrong and open genotypes where the benchmark has one.
+fn compared(truth: &[Option<u8>], found: &[Option<u8>]) -> (u32, u32, u32) {
+    let (mut right, mut wrong, mut open) = (0, 0, 0);
+    for (t, g) in truth.iter().zip(found).filter_map(|(t, g)| t.map(|t| (t, g))) {
+        match g {
+            None => open += 1,
+            Some(g) if *g == t => right += 1,
+            Some(_) => wrong += 1,
+        }
+    }
+    (right, wrong, open)
+}
+
+/// HG002 from other sequencing machines, read by read against the benchmark. Sites a file does not
+/// cover at all are left out, because some of the files hold only a part of the table.
+pub fn platforms(dir: &str, out: &str, files: &[&str]) -> Res<()> {
+    let mut table = String::from("file\trule\tdepth\tsites\tright\twrong\topen\tforeign\tfrom\tto\n");
+    for file in files {
+        let r = reads(file)?;
+        let fp = drawn(&r, 1.0, 0);
+        let mut truth = benchmark(Path::new(dir), "HG002", &fp)?.ok_or("HG002: benchmark VCF and BED are missing")?;
+        let mut depths = Vec::new();
+        for (i, t) in truth.iter_mut().enumerate() {
+            match fp.counts[i].depth() + fp.counts[i].other + fp.low[i] {
+                0 => *t = None,
+                d => depths.push(d),
+            }
+        }
+        depths.sort_unstable();
+        let foreign = &qc_wgs::facts::fingerprint_json(&fp)["verunreinigung"];
+        for (rule, lost) in [("qc-wgs", true), ("QC_WGS_LOST_READS=0", false)] {
+            let (right, wrong, open) = compared(&truth, &genotypes_of(&fp, lost));
+            let _ = writeln!(
+                table,
+                "{}\t{rule}\t{}\t{}\t{right}\t{wrong}\t{open}\t{}\t{}\t{}",
+                r.name,
+                depths.get(depths.len() / 2).copied().unwrap_or(0),
+                right + wrong + open,
+                if lost { foreign["anteil"].to_string() } else { "-".into() },
+                if lost { foreign["bereich"][0].to_string() } else { "-".into() },
+                if lost { foreign["bereich"][1].to_string() } else { "-".into() },
+            );
+        }
+    }
+    print!("{table}");
+    std::fs::write(Path::new(out).join("platforms.tsv"), table).map_err(|e| e.to_string())
+}
+
 /// Shares of several sources in counts that follow a Poisson distribution, by
 /// expectation-maximisation. A row holds the foreign bases, the depth, and per source the share of
 /// its bases that would show.
@@ -94,7 +148,7 @@ pub fn run(dir: &str, out: &str) -> Res<()> {
     let mut table = String::from("sample\trule\tsites\tright\twrong\topen\n");
     let mut genotypes: Vec<Vec<Option<u8>>> = Vec::new();
     for (name, fp) in &people {
-        let mut mine: Vec<Option<u8>> = fp.counts.iter().map(|c| number(c.genotype(MIN_DEPTH))).collect();
+        let mut mine = genotypes_of(fp, true);
         if let Some(truth) = benchmark(dir, name, fp)? {
             // Somalier 0.3: a homozygous site with more than 1 % of the other allele stays open
             let somalier: Vec<Option<u8>> = fp
@@ -114,14 +168,7 @@ pub fn run(dir: &str, out: &str) -> Res<()> {
                 })
                 .collect();
             for (rule, g) in [("qc-wgs", &mine), ("limits of Somalier", &somalier)] {
-                let (mut right, mut wrong, mut open) = (0, 0, 0);
-                for (t, g) in truth.iter().zip(g).filter_map(|(t, g)| t.map(|t| (t, g))) {
-                    match g {
-                        None => open += 1,
-                        Some(g) if *g == t => right += 1,
-                        Some(_) => wrong += 1,
-                    }
-                }
+                let (right, wrong, open) = compared(&truth, g);
                 let _ = writeln!(table, "{name}\t{rule}\t{}\t{right}\t{wrong}\t{open}", right + wrong + open);
             }
             // where the benchmark says nothing, the site is left out below

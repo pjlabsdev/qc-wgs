@@ -36,7 +36,18 @@ secondary and well mapped. Where both reads of a pair cover the site they are on
 once; if they disagree, neither counts (`QC_WGS_FRAGMENT_BASES=0`: every read on its own). From 10
 bases on, the site gets a genotype if the counts are at least 100 times more likely under it than
 under any other (1 % other bases at a homozygous site), so 3 of 26 bases stay open instead of being
-called homozygous (`QC_WGS_GENOTYPE=0`: fixed limits). A site with a third allele stays open too. 8
+called homozygous (`QC_WGS_GENOTYPE=0`: fixed limits). A site with a third allele stays open too.
+
+Reads that also fit elsewhere (MAPQ below 20) do not count, but they are noticed: if they are more
+than 15 % of the reads at a site, one of the two alleles may be missing among the rest, so the site
+stays open. A file aligned to GRCh38 with ALT sequences, but by a program that does not know them as
+such, loses alleles even without a trace at the single site, because the reads of one allele lie on
+the ALT sequence with a high MAPQ. This shows at the places with an ALT or patch sequence as a whole
+(`data/alt_regions_grch38.tsv`, 457 of the 12,721 sites): if at a fifth of them most reads fit
+elsewhere, none of them counts. In such a file of HG002 (BGISEQ) 10 genotypes were wrong and are now
+open. These sites are also left out of ancestry and foreign DNA (`QC_WGS_LOST_READS=0`: no check).
+
+8
 sites of the table never count, because their bases fit no genotype in seven GIAB samples and four
 other people (`QC_WGS_ALL_SITES=1`: they do). The table was made for
 GRCh38; for GRCh37 the same sites were lifted with the chain of Ensembl, 12,692 of them with one
